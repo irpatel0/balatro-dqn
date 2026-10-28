@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class DQN(nn.Module):
-    def __init__(self, input_dim=144, context_dim=6, num_actions=436):
+    def __init__(self, input_dim=144, context_dim=26, num_actions=436):
         super().__init__()
 
         self.input_dim = input_dim

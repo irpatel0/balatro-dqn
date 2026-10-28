@@ -3,7 +3,7 @@ from jackdaw.env import FactoredAction
 
 def test(agent, env):
     #Handle any init stuff
-    obs, mask, info = env.reset(seed="TRAIN_707")
+    obs, mask, info = env.reset(seed="TRAIN_700")
     print("=== Run Started ===")
 
     while True:

@@ -3,6 +3,7 @@
 import random
 from tqdm import tqdm
 from collections import deque
+from datetime import datetime
 import numpy as np
 import os
 
@@ -28,7 +29,13 @@ VALID_MASKS = [
     for k in range(1, 6)
     for combo in combinations(range(8), k)
 ]
-STATE_CONTEXT_INDICES = (13, 14, 18, 19, 20, 234)
+# Keep the selected global-context features in one ordered vector for inference,
+# replay storage, and batch training. The hand-type block is 211 through 222.
+STATE_CONTEXT_INDICES = (
+    13, 14, 18, 19, 20, 234,
+    *range(211, 229),  # hand types, base score, score ratio, hand proximity
+    230, 231,          # flush and straight draw outs
+)
 
 REWARD_FN = ShapedReward(
     step_cost=0.001,
@@ -79,7 +86,10 @@ class Agent_DQN():
         #optimizer, buffer, and Tensorboard writer
         self.optimizer = optim.Adam(self.policy_net.parameters(), lr=self.learningRate)
         self.buffer = deque(maxlen=self.bufferSize)
-        self.writer = SummaryWriter(log_dir=f"logs")
+        run_name = args.log_name or "run"
+        run_timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        self.log_dir = os.path.join("logs", f"{run_name}_{run_timestamp}")
+        self.writer = SummaryWriter(log_dir=self.log_dir)
 
         #Set steps to 0 and init epsilon
         self.steps = 0

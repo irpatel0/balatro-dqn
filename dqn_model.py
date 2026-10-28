@@ -3,11 +3,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class DQN(nn.Module):
-    def __init__(self, input_dim=144, num_actions=436):
+    def __init__(self, input_dim=144, context_dim=6, num_actions=436):
         super().__init__()
 
+        self.input_dim = input_dim
+        self.context_dim = context_dim
+
         self.network = nn.Sequential(
-            nn.Linear(input_dim, 256),
+            nn.Linear(input_dim + context_dim, 256),
             nn.ReLU(),
             nn.Linear(256, 256),
             nn.ReLU(),
@@ -16,7 +19,7 @@ class DQN(nn.Module):
             nn.Linear(256, num_actions),
         )
 
-    def forward(self, cards):
+    def forward(self, cards, context):
         # Observation card rank/suit fields are normalized to [0, 1], not
         # integer class IDs. Convert back before one-hot encoding.
         # Balatro's rank IDs are 2..14, normalized by 14 in the observation.
@@ -32,6 +35,7 @@ class DQN(nn.Module):
         debuffs = cards[..., 6:7].float()
         x = torch.cat([rank_onehot, suit_onehot, debuffs], dim=-1).flatten(start_dim=1)
 
-        return self.network(x)
+        context = context.float().reshape(cards.shape[0], self.context_dim)
+        return self.network(torch.cat([x, context], dim=1))
 
 #TODO May want to consider nn.Embedding

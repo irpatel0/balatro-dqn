@@ -28,6 +28,7 @@ VALID_MASKS = [
     for k in range(1, 6)
     for combo in combinations(range(8), k)
 ]
+STATE_CONTEXT_INDICES = (13, 14, 18, 19, 20, 234)
 
 REWARD_FN = ShapedReward(
     step_cost=0.001,
@@ -62,11 +63,10 @@ class Agent_DQN():
 
         #Networks
 
-        self.input_dim = 0
         self.output_dim = 436
 
-        self.policy_net = DQN().to(self.device)
-        self.target_net = DQN().to(self.device)
+        self.policy_net = DQN(context_dim=len(STATE_CONTEXT_INDICES)).to(self.device)
+        self.target_net = DQN(context_dim=len(STATE_CONTEXT_INDICES)).to(self.device)
 
         self.target_net.load_state_dict(self.policy_net.state_dict())
         self.target_net.eval()
@@ -112,6 +112,13 @@ class Agent_DQN():
             
         return cards_arr
 
+    def encode_state(self, obs):
+        cards = self.pad_cards(obs.entities["hand_card"])
+        context = np.asarray(
+            obs.global_context[list(STATE_CONTEXT_INDICES)], dtype=np.float32
+        )
+        return cards, context
+
     def get_valid_action_ids(self, obs):
         num_masks = len(VALID_MASKS)
         game_phase_vec = obs.global_context[:6]
@@ -122,7 +129,7 @@ class Agent_DQN():
         hand_size = min(len(obs.entities["hand_card"]), 8)
         available_bits = (1 << hand_size) - 1
 
-        if obs.global_context[14] * 10 == 0:
+        if obs.global_context[14] == 0:
             allowed_action_types = [0]       # Play only
         else:
             allowed_action_types = [0, 1]    # Play or discard
@@ -142,9 +149,10 @@ class Agent_DQN():
         else:
             with torch.no_grad():
                 #extract obs info
-                padded_cards = self.pad_cards(obs.entities["hand_card"])
+                padded_cards, context = self.encode_state(obs)
                 cards = torch.as_tensor(padded_cards, dtype=torch.float32, device=self.device).unsqueeze(0)
-                Q_vals = self.policy_net(cards)[0]
+                context = torch.as_tensor(context, dtype=torch.float32, device=self.device).unsqueeze(0)
+                Q_vals = self.policy_net(cards, context)[0]
 
                 valid_ids_tensor = torch.as_tensor(
                     valid_ids,
@@ -183,11 +191,15 @@ class Agent_DQN():
                 #Get a random batch of experiences from our buffer
                 transitions = self.sampleBuffer()
                 batch_state, batch_action, batch_reward, batch_next_state, batch_done, batch_next_valid_ids = zip(*transitions)
+                batch_state_cards, batch_state_context = zip(*batch_state)
+                batch_next_cards, batch_next_context = zip(*batch_next_state)
     
-                batch_state = torch.tensor(np.array(batch_state), dtype=torch.float32).to(self.device)
+                batch_state = torch.tensor(np.array(batch_state_cards), dtype=torch.float32).to(self.device)
+                batch_state_context = torch.tensor(np.array(batch_state_context), dtype=torch.float32).to(self.device)
                 batch_action = torch.tensor(batch_action, dtype=torch.int64).unsqueeze(1).to(self.device)
                 batch_reward = torch.tensor(batch_reward, dtype=torch.float32).unsqueeze(1).to(self.device)
-                batch_next_state = torch.tensor(np.array(batch_next_state), dtype=torch.float32).to(self.device)
+                batch_next_state = torch.tensor(np.array(batch_next_cards), dtype=torch.float32).to(self.device)
+                batch_next_context = torch.tensor(np.array(batch_next_context), dtype=torch.float32).to(self.device)
                 batch_done = torch.tensor(batch_done, dtype=torch.float32).unsqueeze(1).to(self.device)
                 has_next_actions = torch.tensor(
                     [bool(valid_ids) for valid_ids in batch_next_valid_ids],
@@ -196,10 +208,10 @@ class Agent_DQN():
                 ).unsqueeze(1)
     
                 #Guess what the expected Q(s, a) is
-                policy_Q_guess = self.policy_net(batch_state).gather(1, batch_action)
+                policy_Q_guess = self.policy_net(batch_state, batch_state_context).gather(1, batch_action)
                 with torch.no_grad():
                     #Get argmax a of Q_hat(s, a)
-                    next_q = self.policy_net(batch_next_state)
+                    next_q = self.policy_net(batch_next_state, batch_next_context)
                     for i, valid_ids in enumerate(batch_next_valid_ids):
                         if valid_ids:
                             invalid = torch.ones(next_q.shape[1], dtype=torch.bool, device=self.device)
@@ -210,7 +222,7 @@ class Agent_DQN():
                     next_actions = next_q.argmax(dim=1, keepdim=True)
                     
                     #Using the action from the online model, get the expected Q(s', a') from the target 
-                    target_Q_guess = self.target_net(batch_next_state).gather(1, next_actions)
+                    target_Q_guess = self.target_net(batch_next_state, batch_next_context).gather(1, next_actions)
                     target_Q_guess = target_Q_guess * has_next_actions
     
                 target_update = batch_reward + (self.gamma * target_Q_guess * (1 - batch_done))
@@ -227,9 +239,9 @@ class Agent_DQN():
     def update(self, state, action_id, reward, next_state, done):
 
         #add the experience to the buffer & increment step count
-        cards = self.pad_cards(state.entities['hand_card'])
-        next_cards = self.pad_cards(next_state.entities['hand_card'])
-        self.push(cards, action_id, reward, next_cards, done,
+        encoded_state = self.encode_state(state)
+        encoded_next_state = self.encode_state(next_state)
+        self.push(encoded_state, action_id, reward, encoded_next_state, done,
                   self.get_valid_action_ids(next_state))
         self.steps += 1
         self.writer.add_scalar("Training/Epsilon", self.epsilon, self.steps)

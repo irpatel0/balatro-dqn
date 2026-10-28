@@ -3,7 +3,7 @@ from jackdaw.env import FactoredAction
 
 def test(agent, env):
     #Handle any init stuff
-    obs, mask, info = env.reset(seed="TRAIN")
+    obs, mask, info = env.reset(seed="TEST_1")
     print("=== Run Started ===")
 
     while True:
@@ -13,7 +13,6 @@ def test(agent, env):
             case 0:
                 next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=2))
             case 2:
-                print("ferda!")
                 next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=4))
             case 3:
                 next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=6))

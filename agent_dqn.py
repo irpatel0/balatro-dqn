@@ -11,7 +11,7 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 
-from jackdaw.env import FactoredAction
+from jackdaw.env import FactoredAction, ShapedReward, Transition
 from itertools import combinations
 
 from dqn_model import DQN
@@ -28,6 +28,17 @@ VALID_MASKS = [
     for k in range(1, 6)
     for combo in combinations(range(8), k)
 ]
+
+REWARD_FN = ShapedReward(
+    step_cost=0.001,
+    shop_step_cost=0.0,
+    blind_beaten=0.15,
+    boss_beaten=1.0,
+    hands_left=0.01,
+    score_progress=0.10,
+    win=0.0,
+    loss=0.10,
+)
 
 class Agent_DQN():
     def __init__(self, env, args):
@@ -61,6 +72,9 @@ class Agent_DQN():
         self.target_net.eval()
 
         self.target_update_freq = args.target_update_freq
+        self.eval_freq = args.eval_freq
+        self.eval_episodes = args.eval_episodes
+        self.best_eval_win_rate = -1.0
 
         #optimizer, buffer, and Tensorboard writer
         self.optimizer = optim.Adam(self.policy_net.parameters(), lr=self.learningRate)
@@ -100,17 +114,23 @@ class Agent_DQN():
 
     def get_valid_action_ids(self, obs):
         num_masks = len(VALID_MASKS)
+        game_phase_vec = obs.global_context[:6]
+        phase_idx = int(np.argmax(game_phase_vec)) if np.any(game_phase_vec == 1) else -1
+        if phase_idx != 1:
+            return []
+
+        hand_size = min(len(obs.entities["hand_card"]), 8)
+        available_bits = (1 << hand_size) - 1
 
         if obs.global_context[14] * 10 == 0:
             allowed_action_types = [0]       # Play only
         else:
             allowed_action_types = [0, 1]    # Play or discard
 
-        return [
-            action_type * num_masks + mask_idx
-            for action_type in allowed_action_types
-            for mask_idx in range(num_masks)
-        ]
+        return [action_type * num_masks + mask_idx
+                for action_type in allowed_action_types
+                for mask_idx, card_mask in enumerate(VALID_MASKS)
+                if card_mask & ~available_bits == 0]
     
     def make_action(self, obs):
         valid_ids = self.get_valid_action_ids(obs)
@@ -153,8 +173,8 @@ class Agent_DQN():
         return action_id, action
 
     
-    def push(self, state, action, reward, next_state, done):
-        self.buffer.append((state, action, reward, next_state, done))
+    def push(self, state, action, reward, next_state, done, next_valid_ids):
+        self.buffer.append((state, action, reward, next_state, done, next_valid_ids))
         
     def sampleBuffer(self):
         return random.sample(self.buffer, self.batchSize)
@@ -162,22 +182,36 @@ class Agent_DQN():
     def optim(self):
                 #Get a random batch of experiences from our buffer
                 transitions = self.sampleBuffer()
-                batch_state, batch_action, batch_reward, batch_next_state, batch_done = zip(*transitions)
+                batch_state, batch_action, batch_reward, batch_next_state, batch_done, batch_next_valid_ids = zip(*transitions)
     
                 batch_state = torch.tensor(np.array(batch_state), dtype=torch.float32).to(self.device)
                 batch_action = torch.tensor(batch_action, dtype=torch.int64).unsqueeze(1).to(self.device)
                 batch_reward = torch.tensor(batch_reward, dtype=torch.float32).unsqueeze(1).to(self.device)
                 batch_next_state = torch.tensor(np.array(batch_next_state), dtype=torch.float32).to(self.device)
                 batch_done = torch.tensor(batch_done, dtype=torch.float32).unsqueeze(1).to(self.device)
+                has_next_actions = torch.tensor(
+                    [bool(valid_ids) for valid_ids in batch_next_valid_ids],
+                    dtype=torch.float32,
+                    device=self.device,
+                ).unsqueeze(1)
     
                 #Guess what the expected Q(s, a) is
                 policy_Q_guess = self.policy_net(batch_state).gather(1, batch_action)
                 with torch.no_grad():
                     #Get argmax a of Q_hat(s, a)
-                    next_actions = self.policy_net(batch_next_state).argmax(dim=1, keepdim=True)
+                    next_q = self.policy_net(batch_next_state)
+                    for i, valid_ids in enumerate(batch_next_valid_ids):
+                        if valid_ids:
+                            invalid = torch.ones(next_q.shape[1], dtype=torch.bool, device=self.device)
+                            invalid[list(valid_ids)] = False
+                            next_q[i, invalid] = -torch.inf
+                        else:
+                            next_q[i] = 0
+                    next_actions = next_q.argmax(dim=1, keepdim=True)
                     
                     #Using the action from the online model, get the expected Q(s', a') from the target 
                     target_Q_guess = self.target_net(batch_next_state).gather(1, next_actions)
+                    target_Q_guess = target_Q_guess * has_next_actions
     
                 target_update = batch_reward + (self.gamma * target_Q_guess * (1 - batch_done))
                 
@@ -195,8 +229,11 @@ class Agent_DQN():
         #add the experience to the buffer & increment step count
         cards = self.pad_cards(state.entities['hand_card'])
         next_cards = self.pad_cards(next_state.entities['hand_card'])
-        self.push(cards, action_id, reward, next_cards, done)
+        self.push(cards, action_id, reward, next_cards, done,
+                  self.get_valid_action_ids(next_state))
         self.steps += 1
+        self.writer.add_scalar("Training/Epsilon", self.epsilon, self.steps)
+        self.writer.add_scalar("Training/Reward", reward, self.steps)
 
         #Don't start training until we have collected enough experiences
         if len(self.buffer) < self.trainBuffer:
@@ -214,10 +251,58 @@ class Agent_DQN():
         if self.steps % self.target_update_freq == 0:
             self.target_net.load_state_dict(self.policy_net.state_dict())
 
+    def log_blind_win_rates(self, small_window, big_window, boss_window):
+        windows = {
+            "Small": small_window,
+            "Big": big_window,
+            "Boss": boss_window,
+        }
+        for name, window in windows.items():
+            if window:
+                rate = sum(window) / len(window)
+                self.writer.add_scalar(f"Win_Rate/{name}", rate, self.steps)
+
+    def evaluate(self):
+        was_training = self.policy_net.training
+        self.policy_net.eval()
+        wins = 0
+        for seed in range(self.eval_episodes):
+            obs, mask, info = self.env.reset(seed=f"EVAL-{seed}")
+            terminated = truncated = False
+            episode_won = False
+            while not (terminated or truncated):
+                phase = obs.global_context[:6]
+                phase_idx = int(np.argmax(phase)) if np.any(phase == 1) else -1
+                if phase_idx == 1:
+                    old_epsilon = self.epsilon
+                    self.epsilon = 0
+                    _, action = self.make_action(obs)
+                    self.epsilon = old_epsilon
+                else:
+                    action = FactoredAction(action_type={0: 2, 2: 4, 3: 6}.get(phase_idx, 6))
+                obs, terminated, truncated, mask, info = self.env.step(action)
+                transition = Transition.from_step(action, terminated, truncated, info)
+                episode_won = episode_won or transition.boss_beaten
+            wins += episode_won
+        rate = wins / self.eval_episodes
+        self.writer.add_scalar("Evaluation/Win_Rate", rate, self.steps)
+        if rate > self.best_eval_win_rate:
+            self.best_eval_win_rate = rate
+            torch.save(self.policy_net.state_dict(), f"checkpoints/{self.savePth}_best.pth")
+        if was_training:
+            self.policy_net.train()
+        return rate
+
     def train(self):
         #Handle any init stuff
         obs, mask, info = self.env.reset(seed="TRAIN")
         print("=== Run Started ===")
+
+        small_won = big_won = boss_won = False
+        small_blind_window = deque(maxlen=100)
+        big_blind_window = deque(maxlen=100)
+        boss_blind_window = deque(maxlen=100)
+        next_eval_step = self.eval_freq
 
         #for each step
         for step in tqdm(range(self.totalSteps)):
@@ -235,7 +320,6 @@ class Agent_DQN():
                 case 0:
                     next_obs, terminated, truncated, mask, info = self.env.step(FactoredAction(action_type=2))
                 case 2:
-                    print("ferda!")
                     next_obs, terminated, truncated, mask, info = self.env.step(FactoredAction(action_type=4))
                 case 3:
                     next_obs, terminated, truncated, mask, info = self.env.step(FactoredAction(action_type=6))
@@ -245,13 +329,32 @@ class Agent_DQN():
                     #Perform that action
                     next_obs, terminated, truncated, mask, info = self.env.step(action)
                     #update the policy
-                    progress_before = float(obs.global_context[20])
-                    progress_after = float(next_obs.global_context[20])
-                    reward = progress_after - progress_before
-                    self.update(obs, action_id, reward, next_obs, terminated)
+                    transition = Transition.from_step(action, terminated, truncated, info)
+                    if transition.blind_beaten:
+                        if transition.prev.blind_on_deck == "Small":
+                            small_won = True
+                        elif transition.prev.blind_on_deck == "Big":
+                            big_won = True
+                        elif transition.boss_beaten:
+                            boss_won = True
+                    reward = REWARD_FN(transition)
+                    self.update(obs, action_id, reward, next_obs, terminated or truncated)
             #set obs to the new observation
             if terminated or truncated:
-                obs, mask, info = self.env.reset(seed="TRAIN")
+
+                small_blind_window.append(bool(small_won))
+                big_blind_window.append(bool(big_won))
+                boss_blind_window.append(bool(boss_won))
+
+                self.log_blind_win_rates(small_blind_window, big_blind_window, boss_blind_window)
+
+                if self.steps >= next_eval_step:
+                    self.evaluate()
+                    next_eval_step = self.steps + self.eval_freq
+
+                obs, mask, info = self.env.reset()
+
+                small_won = big_won = boss_won = False
             else:
                 obs = next_obs
 

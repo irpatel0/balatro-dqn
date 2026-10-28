@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class DQN(nn.Module):
-    def __init__(self, input_dim=144, num_actions=512):
+    def __init__(self, input_dim=144, num_actions=436):
         super().__init__()
 
         self.network = nn.Sequential(

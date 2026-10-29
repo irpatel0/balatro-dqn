@@ -95,7 +95,7 @@ class Agent_DQN():
         self.steps = 0
         self.epsilon = self.epsilonStart
 
-        if args.test_dqn:
+        if args.test_dqn or getattr(args, "test_seed_dqn", False):
             print('loading trained model')
             checkpoint_path = os.path.join(
                 "checkpoints", f"{self.savePth}_final.pth"

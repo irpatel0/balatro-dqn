@@ -1,9 +1,10 @@
 import numpy as np
 from jackdaw.env import FactoredAction
+from agent_shop import shop_heuristic
 
 def test(agent, env):
     #Handle any init stuff
-    obs, mask, info = env.reset(seed="TEST_2177")
+    obs, mask, info = env.reset(seed="UGD593")
     print("=== Run Started ===")
 
     while True:
@@ -15,7 +16,8 @@ def test(agent, env):
             case 2:
                 next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=4))
             case 3:
-                next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=6))
+                shop_action = shop_heuristic(obs)
+                next_obs, terminated, truncated, mask, info = env.step(shop_action)
             case 1:
                 #Get the next action based on the current policy
                 action_id, action = agent.make_action(obs)
@@ -51,7 +53,8 @@ def find_strong_seed(agent, env):
                 case 2:
                     next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=4))
                 case 3:
-                    next_obs, terminated, truncated, mask, info = env.step(FactoredAction(action_type=6))
+                    shop_action = shop_heuristic(obs)
+                    next_obs, terminated, truncated, mask, info = env.step(shop_action)
                 case 1:
                     #Get the next action based on the current policy
                     action_id, action = agent.make_action(obs)
@@ -59,7 +62,9 @@ def find_strong_seed(agent, env):
                     next_obs, terminated, truncated, mask, info = env.step(action)
             #set obs to the new observation
             if terminated or truncated:
-                obs, mask, info = env.reset(seed="TEST_" + str(count))
+                if info["state"].won:
+                    print(f"Game won! Seed: {current_seed}")
+                obs, mask, info = env.reset(seed="UGD_" + str(count))
                 count+=1
                 current_seed = info["game"].seed
             else:

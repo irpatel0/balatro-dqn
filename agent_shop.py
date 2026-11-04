@@ -9,12 +9,14 @@ def shop_heuristic(obs):
     shop_items = obs.entities["shop_item"]
     jokers_owned = len(obs.entities["joker"])
 
+    # Buy ordinary affordable Jokers only while below the cap.
     if jokers_owned < 5:
         for shop_index, item in enumerate(shop_items):
             is_joker = np.isclose(item[1], 2 / 9)
             is_affordable = item[3] == 1
+            is_negative = np.isclose(item[5], 1.0)
 
-            if is_joker and is_affordable:
+            if is_joker and is_affordable and not is_negative:
                 return FactoredAction(action_type=8, entity_target=shop_index)
 
     return FactoredAction(action_type=6)  # leave shop

@@ -2,10 +2,14 @@ import numpy as np
 from jackdaw.env import FactoredAction
 from agent_shop import shop_heuristic
 
+SEED_SUFFIX = "DILDO"
+SEED = "DILDO18477"
+
 def test(agent, env):
     #Handle any init stuff
-    obs, mask, info = env.reset(seed="UGD593")
+    obs, mask, info = env.reset(seed=SEED)
     print("=== Run Started ===")
+    print(f"seed: {SEED}")
 
     while True:
         game_phase_vec = obs.global_context[:6]
@@ -64,7 +68,7 @@ def find_strong_seed(agent, env):
             if terminated or truncated:
                 if info["state"].won:
                     print(f"Game won! Seed: {current_seed}")
-                obs, mask, info = env.reset(seed="UGD_" + str(count))
+                obs, mask, info = env.reset(seed=SEED_SUFFIX + str(count))
                 count+=1
                 current_seed = info["game"].seed
             else:

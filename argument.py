@@ -27,6 +27,7 @@ def add_arguments(parser):
                         help='steps between target network updates')
     parser.add_argument('--eval_freq', type=int, default=250000,
                         help='playing decisions between fixed-seed evaluations')
-    parser.add_argument('--eval_episodes', type=int, default=20,
+    parser.add_argument('--eval_episodes', type=int, default=500,
                         help='number of fixed-seed episodes per evaluation')
     return parser
+

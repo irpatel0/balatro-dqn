@@ -1,1 +1,1 @@
-"""Balatro reinforcement-learning training and evaluation package."""
+"""Balatro reinforcement-learning package."""

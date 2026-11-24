@@ -4,3 +4,9 @@
 /outputs/checkpoints
 /outputs/logs
 /outputs/evaluations
+/src/balatro_rl/__pycache__
+/src/balatro_rl/agents/__pycache__
+/src/balatro_rl/evaluation/__pycache__
+/src/balatro_rl/models/__pycache__
+/src/balatro_rl/observations/__pycache__
+/src/balatro_rl/training/__pycache__

@@ -21,8 +21,11 @@ class Agent_DQN:
         self.env = env
         self.encoder = ObservationEncoder()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.policy_net = DQN(context_dim=len(STATE_CONTEXT_INDICES)).to(self.device)
+        self.policy_net = DQN().to(self.device)
         self.output_dim = 436
+
+    def encode_state(self, obs):
+        return self.encoder.encode_state(obs)
 
     def get_valid_action_ids(self, obs):
         num_masks = len(VALID_MASKS)
@@ -42,25 +45,32 @@ class Agent_DQN:
         ]
 
     def make_action(self, obs, epsilon=0.0):
+
+        #get a list of all valid actions
         valid_ids = self.get_valid_action_ids(obs)
+
+        #exploration, play a random valid action
         if random.random() < epsilon:
             action_id = int(np.random.choice(valid_ids))
+
+        #exploitation
         else:
             with torch.no_grad():
-                padded_cards, context = self.encoder.encode_state(obs)
-                cards = torch.as_tensor(
-                    padded_cards, dtype=torch.float32, device=self.device
-                ).unsqueeze(0)
-                context = torch.as_tensor(
-                    context, dtype=torch.float32, device=self.device
-                ).unsqueeze(0)
-                q_values = self.policy_net(cards, context)[0]
-                valid_ids_tensor = torch.as_tensor(
-                    valid_ids, dtype=torch.long, device=self.device
-                )
+                #Encode the observation into a contexts
+                card_context, game_context, joker_context = self.encode_state(obs)
+                card_context = torch.as_tensor(card_context, dtype=torch.float32, device=self.device).unsqueeze(0)
+                game_context = torch.as_tensor(game_context, dtype=torch.float32, device=self.device).unsqueeze(0)
+                joker_context = torch.as_tensor(joker_context, dtype=torch.float32, device=self.device).unsqueeze(0)
+
+                #obtain the Q-values for each action
+                q_values = self.policy_net(card_context, game_context, joker_context)[0]
+
+                #get the action for the max valid Q-value 
+                valid_ids_tensor = torch.as_tensor(valid_ids, dtype=torch.long, device=self.device)
                 best_valid_idx = q_values[valid_ids_tensor].argmax().item()
                 action_id = valid_ids[best_valid_idx]
 
+        #turn the action into a FactoredAction for the env
         num_masks = len(VALID_MASKS)
         action_type = action_id // num_masks
         card_mask = VALID_MASKS[action_id % num_masks]
@@ -70,4 +80,5 @@ class Agent_DQN:
             card_target=card_indices,
             entity_target=None,
         )
+
         return action_id, action

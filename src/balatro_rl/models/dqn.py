@@ -20,21 +20,29 @@ class DQN(nn.Module):
         )
 
     def forward(self, cards, context):
-        # Observation card rank/suit fields are normalized to [0, 1], not
-        # integer class IDs. Convert back before one-hot encoding.
-        # Balatro's rank IDs are 2..14, normalized by 14 in the observation.
+
+        #turns normalized [0, 1] ranks into [0, 12] for ranks 2-Ace
         ranks = ((cards[..., 0] * 14).round().long() - 2).clamp(0, 12)
+
+        #turns normalized [0, 1] suits into [0, 3] for the 4 suits
         suits = (cards[..., 1] * 3).round().long().clamp(0, 3)
         rank_onehot = F.one_hot(ranks, num_classes=13).float()
         suit_onehot = F.one_hot(suits, num_classes=4).float()
-        # Padded card rows are all zero; don't represent them as a real 2 of
-        # the first suit. The original input uses the debuff flag as its scalar.
+        
+        #if the card has a 0 sum, it must mean that it is a padded card
         present = (cards.abs().sum(dim=-1, keepdim=True) > 0).float()
+
+        #clear out any onehots where the card is padded
         rank_onehot = rank_onehot * present
         suit_onehot = suit_onehot * present
+
+        #get whether the card has been debuffed
         debuffs = cards[..., 6:7].float()
+
+        #turn this card context into a 8*18 (card X feature) representation
         x = torch.cat([rank_onehot, suit_onehot, debuffs], dim=-1).flatten(start_dim=1)
 
+        #append the game context and pass through model
         context = context.float().reshape(cards.shape[0], self.context_dim)
         return self.network(torch.cat([x, context], dim=1))
 

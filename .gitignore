@@ -1,4 +1,6 @@
 /.venv
 /__pycache__
-/checkpoints
-/logs
+/outputs
+/outputs/checkpoints
+/outputs/logs
+/outputs/evaluations

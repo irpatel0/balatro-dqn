@@ -17,6 +17,6 @@ def shop_heuristic(obs):
             is_negative = np.isclose(item[5], 1.0)
 
             if is_joker and is_affordable and not is_negative:
-                return FactoredAction(action_type=8, entity_target=shop_index)
+                return FactoredAction(action_type=BUY_CARD, entity_target=shop_index)
 
-    return FactoredAction(action_type=6)  # leave shop
+    return FactoredAction(action_type=NEXT_ROUND)  # leave shop

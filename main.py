@@ -1,11 +1,17 @@
 import argparse
 import time
+import sys
+from pathlib import Path
 import numpy as np
-from test import test, find_strong_seed
-from jackdaw.env import FactoredAction
 
-from jackdaw.bridge import LiveBackend, LiveAdapter
-from jackdaw.env import BalatroGymnasiumEnv, DirectAdapter, BalatroEnvironment
+_package_src = str(Path(__file__).resolve().parent / "src")
+if _package_src not in sys.path:
+    sys.path.insert(0, _package_src)
+
+from balatro_rl.envs import make_live_env, make_simulated_env
+from balatro_rl.evaluation import test, find_strong_seed
+from balatro_rl.agents.dqn import Agent_DQN
+from balatro_rl.training.trainer import DQNTrainer
 
 def parse():
     parser = argparse.ArgumentParser(description="DS551/CS525 RL Project4")
@@ -25,32 +31,23 @@ def run(args, record_video=False):
     start_time = time.time()
 
     if args.train_dqn:
-        env = env = BalatroEnvironment(
-            # adapter_factory=lambda: LiveAdapter(LiveBackend("127.0.0.1", 12346)) #Live gameplay
-            adapter_factory= DirectAdapter #simulated gameplay
-        )
-        from agent_dqn import Agent_DQN
-        agent = Agent_DQN(env, args)
-        agent.train()
+        env = make_simulated_env()
+        agent = Agent_DQN(env)
+        trainer = DQNTrainer(agent, args)
+        trainer.train()
 
     if args.test_dqn:
         render_mode_value = "rgb_array" if record_video else None
-        env = env = BalatroEnvironment(
-            adapter_factory=lambda: LiveAdapter(LiveBackend("127.0.0.1", 12346)) #Live gameplay
-            #adapter_factory= DirectAdapter #simulated gameplay
-        )
-        from agent_dqn import Agent_DQN
-        agent = Agent_DQN(env, args)
+        env = make_live_env()
+        agent = Agent_DQN(env)
+        DQNTrainer(agent, args)
         test(agent, env)
 
     if args.test_seed_dqn:
             render_mode_value = "rgb_array" if record_video else None
-            env = env = BalatroEnvironment(
-                # adapter_factory=lambda: LiveAdapter(LiveBackend("127.0.0.1", 12346)) #Live gameplay
-                adapter_factory= DirectAdapter #simulated gameplay
-            )
-            from agent_dqn import Agent_DQN
-            agent = Agent_DQN(env, args)
+            env = make_simulated_env()
+            agent = Agent_DQN(env)
+            DQNTrainer(agent, args)
             find_strong_seed(agent, env)
 
     print('running time:',time.time()-start_time)

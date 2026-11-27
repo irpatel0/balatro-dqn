@@ -1,9 +1,6 @@
-"""Search deterministic seed sequences for promising demonstration runs."""
-
 from .runner import generate_action
 
-
-def find_strong_seed(agent, env, seed_prefix="DILDO", attempts=10_000):
+def find_strong_seed(agent, env, seed_prefix="DEMO", attempts=10_000):
     best_seed = None
     best_round = -1
     for index in range(attempts):
@@ -13,7 +10,7 @@ def find_strong_seed(agent, env, seed_prefix="DILDO", attempts=10_000):
         terminated = truncated = False
         while not (terminated or truncated):
             highest_round = max(highest_round, round(float(obs.global_context[11]) * 30))
-            action = generate_action(agent, obs, use_shop=True)
+            action = generate_action(agent, obs, game=info.get("game"))
             obs, terminated, truncated, _, info = env.step(action)
         state = info.get("state")
         if highest_round > best_round:

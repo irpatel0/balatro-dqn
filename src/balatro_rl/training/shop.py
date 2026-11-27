@@ -9,7 +9,7 @@ def shop_heuristic(obs):
     shop_items = obs.entities["shop_item"]
     jokers_owned = len(obs.entities["joker"])
 
-    # Buy ordinary affordable Jokers only while below the cap.
+    # Buy non-negative jokers while below 5 jokers
     if jokers_owned < 5:
         for shop_index, item in enumerate(shop_items):
 

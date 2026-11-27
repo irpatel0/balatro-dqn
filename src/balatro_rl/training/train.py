@@ -11,7 +11,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from jackdaw.env import FactoredAction, ShapedReward, Transition
-from ..evaluation.runner import generate_action
+from ..evaluation.training import evaluate_training
 from .shop import shop_heuristic
 
 #Reward function
@@ -26,15 +26,16 @@ REWARD_FN = ShapedReward(
     loss=0.25,
 )
 
-
 class DQNTrainer:
-    """Own replay, optimization, schedules, logging, and checkpoints."""
 
     def __init__(self, agent, args):
+
+        #agent, env, and device inits
         self.agent = agent
         self.env = agent.env
         self.device = agent.device
 
+        #args
         self.total_steps = args.total_steps
         self.buffer_size = args.buffer_size
         self.train_buffer = args.train_buffer
@@ -49,10 +50,11 @@ class DQNTrainer:
         self.eval_freq = args.eval_freq
         self.eval_episodes = args.eval_episodes
 
+        #target network
         self.target_net = type(agent.policy_net)().to(self.device)
-
         self.target_net.load_state_dict(agent.policy_net.state_dict())
         self.target_net.eval()
+
         self.optimizer = optim.Adam(agent.policy_net.parameters(), lr=self.learning_rate)
         self.replay_buffer = deque(maxlen=self.buffer_size)
         self.steps = 0
@@ -66,48 +68,54 @@ class DQNTrainer:
         self.writer = SummaryWriter(log_dir=self.log_dir)
 
         if args.test_dqn or getattr(args, "test_seed_dqn", False):
-            print("loading trained model")
             self.load_checkpoint(
                 os.path.join("outputs", "checkpoints", f"{self.save_path}_final.pth")
             )
-            self.epsilon = 0.0
+            
 
     def load_checkpoint(self, path):
+        print("loading trained model")
         state_dict = torch.load(path, map_location=self.device)
         self.agent.policy_net.load_state_dict(state_dict)
         self.target_net.load_state_dict(state_dict)
         self.agent.policy_net.eval()
+        self.epsilon = 0.0
 
     def save_checkpoint(self, suffix):
         path = os.path.join("outputs", "checkpoints", f"{self.save_path}_{suffix}.pth")
         torch.save(self.agent.policy_net.state_dict(), path)
-        return path
 
     def sample_batch(self):
         return random.sample(self.replay_buffer, self.batch_size)
 
-    def _optimize(self):
+    def optimize(self):
+        #sample a batch of transitions
         transitions = self.sample_batch()
-        states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
-        state_cards, state_context, state_jokers = zip(*states)
-        next_cards, next_context, next_jokers = zip(*next_states)
 
-        state_cards = torch.tensor(np.array(state_cards), dtype=torch.float32, device=self.device)
-        state_context = torch.tensor(np.array(state_context), dtype=torch.float32, device=self.device)
-        state_jokers = torch.tensor(np.array(state_jokers), dtype=torch.float32, device=self.device)
+        #extract the transition vals
+        states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
+        state_features = [
+            torch.tensor(np.array(values), dtype=torch.float32, device=self.device)
+            for values in zip(*states)
+        ]
         actions = torch.tensor(actions, dtype=torch.int64, device=self.device).unsqueeze(1)
         rewards = torch.tensor(rewards, dtype=torch.float32, device=self.device).unsqueeze(1)
-        next_cards = torch.tensor(np.array(next_cards), dtype=torch.float32, device=self.device)
-        next_context = torch.tensor(np.array(next_context), dtype=torch.float32, device=self.device)
-        next_jokers = torch.tensor(np.array(next_jokers), dtype=torch.float32, device=self.device)
+        next_features = [
+            torch.tensor(np.array(values), dtype=torch.float32, device=self.device)
+            for values in zip(*next_states)
+        ]
         dones = torch.tensor(dones, dtype=torch.float32, device=self.device).unsqueeze(1)
         has_next_actions = torch.tensor(
             [bool(ids) for ids in next_valid_ids], dtype=torch.float32, device=self.device
         ).unsqueeze(1)
 
-        current_q = self.agent.policy_net(state_cards, state_context, state_jokers).gather(1, actions)
+        #get the models estimation of the Q values at the current state
+        current_q = self.agent.policy_net(*state_features).gather(1, actions)
         with torch.no_grad():
-            next_q = self.agent.policy_net(next_cards, next_context, next_jokers)
+            #get the policy model's estimation of the Q values at the next state
+            next_q = self.agent.policy_net(*next_features)
+
+            #mask out the Q values (set to -inf) of any invalid moves at the next state
             for index, valid_ids in enumerate(next_valid_ids):
                 if valid_ids:
                     invalid = torch.ones(next_q.shape[1], dtype=torch.bool, device=self.device)
@@ -115,10 +123,15 @@ class DQNTrainer:
                     next_q[index, invalid] = -torch.inf
                 else:
                     next_q[index] = 0
+
+            #get the action with the highest Q-value after masking
             next_actions = next_q.argmax(dim=1, keepdim=True)
-            target_q = self.target_net(next_cards, next_context, next_jokers).gather(1, next_actions)
+
+            #use the target network to get the Q value for the action picked by policy 
+            target_q = self.target_net(*next_features).gather(1, next_actions)
             target_q = target_q * has_next_actions
 
+        #loss and backprop (clip gradients)
         target = rewards + self.gamma * target_q * (1 - dones)
         loss = F.smooth_l1_loss(current_q, target)
         self.optimizer.zero_grad()
@@ -126,60 +139,68 @@ class DQNTrainer:
         torch.nn.utils.clip_grad_value_(self.agent.policy_net.parameters(), 100)
         self.optimizer.step()
 
-    def update(self, state, action_id, reward, next_state, done):
-        encoded_state = self.agent.encode_state(state)
-        encoded_next_state = self.agent.encode_state(next_state)
+    def update(self, encoded_state, action_id, reward, next_state, next_game, done):
+
+        #encode the state and add to the buffer
+        encoded_next_state = self.agent.encoder.encode_observation(next_state, next_game)
         self.replay_buffer.append((
             encoded_state,
             action_id,
             reward,
             encoded_next_state,
             done,
-            self.agent.get_valid_action_ids(next_state),
+            self.agent.get_valid_action_ids(next_state, next_game),
         ))
-        self.steps += 1
+
+        #log metrics at the current decision step
         self.writer.add_scalar("Training/Epsilon", self.epsilon, self.steps)
         self.writer.add_scalar("Training/Reward", reward, self.steps)
 
+        #return if we have not reached the buffer yet
         if len(self.replay_buffer) < self.train_buffer:
-            return
+            return encoded_next_state
+
+        #optimize every 4 update steps
         if self.steps % 4 == 0:
-            self._optimize()
-        self.epsilon = max(
-            self.epsilon_end,
-            self.epsilon - (self.epsilon_start - self.epsilon_end) / self.decay_steps,
-        )
+            self.optimize()
+
+        #update epsilon
+        self.epsilon = max(self.epsilon_end,self.epsilon - (self.epsilon_start - self.epsilon_end) / self.decay_steps)
+
+        #update target network w/ policy network
         if self.steps % self.target_update_freq == 0:
             self.target_net.load_state_dict(self.agent.policy_net.state_dict())
 
+        #return the encoded state for caching
+        return encoded_next_state
+
+    #Log the win rates for the past 100 episodes
     def log_blind_win_rates(self, windows):
-        for name, values in windows.items():
+        for (ante, blind), values in windows.items():
             if values:
                 self.writer.add_scalar(
-                    f"Win_Rate/{name}", sum(values) / len(values), self.steps
+                    f"Win_Rate/Ante_{ante}/{blind}", sum(values) / len(values), self.steps
                 )
 
+    #evaluation
     def evaluate(self):
-        from ..evaluation.training import evaluate_training
-
         rate = evaluate_training(self)
+        self.writer.add_scalar("Evaluation/Ante_3_Boss_Win_Rate", rate, self.steps)
         if rate > self.best_eval_win_rate:
             self.best_eval_win_rate = rate
             self.save_checkpoint("best")
         return rate
 
-    def generate_action(self, obs):
-
-        #get current game phase
-        phase = obs.global_context[:6]
-        phase_idx = int(phase.argmax()) if (phase == 1).any() else -1
+    def generate_action(self, obs, game, encoded_state, phase_idx):
 
         #Blind select -> start round
         if phase_idx == 0:
             return None, FactoredAction(action_type=2)
         #Playing phase -> make action
         if phase_idx == 1:
-            return self.agent.make_action(obs, epsilon=self.epsilon)
+            return self.agent.make_action(
+                obs, game, epsilon=self.epsilon, encoded_state=encoded_state
+            )
         #End of level -> move to shop
         if phase_idx == 2:
             return None, FactoredAction(action_type=4)
@@ -190,41 +211,69 @@ class DQNTrainer:
 
 
     def train(self):
-        obs, _, _ = self.env.reset()
+        obs, _, info = self.env.reset()
         print("=== Training Started ===")
 
         #tracking win-rates over 100 eps, and next eval step
-        blind_wins = {name: False for name in ("Small", "Big", "Boss")}
-        windows = {name: deque(maxlen=100) for name in blind_wins}
+        blind_wins = {
+            (ante, blind): False
+            for ante in range(1, 4)
+            for blind in ("Small", "Big", "Boss")
+        }
+        windows = {blind: deque(maxlen=100) for blind in blind_wins}
         next_eval_step = self.eval_freq
+        cached_encoded_state = None
 
-        for _ in tqdm(range(self.total_steps)):
+        progress = tqdm(total=self.total_steps, initial=self.steps, unit="decision")
+        while self.steps < self.total_steps:
+
+            #get the current phase
+            phase = obs.global_context[:6]
+            phase_idx = int(np.argmax(phase)) if np.any(phase == 1) else -1
+
+            #encoding states is expensive, so save a cache if we are still in playing phase
+            if phase_idx == 1:
+                encoded_state = cached_encoded_state
+                if encoded_state is None:
+                    encoded_state = self.agent.encoder.encode_observation(obs, info["game"])
+            else:
+                encoded_state = None
+            cached_encoded_state = None
 
             #generate an action
-            action_id, FactoredAction = self.generate_action(obs)
+            action_id, FactoredAction = self.generate_action(obs, info["game"], encoded_state, phase_idx)
 
             #take that action in the env
             next_obs, terminated, truncated, _, info = self.env.step(FactoredAction)
 
             #If we were in the playing phase
-            if action_id != None:
+            if action_id is not None:
+                self.steps += 1
                 #update the sliding window of win-rates
                 transition = Transition.from_step(FactoredAction, terminated, truncated, info)
                 if transition.blind_beaten:
-                    blind_name = transition.prev.blind_on_deck
-                    if blind_name in blind_wins:
-                        blind_wins[blind_name] = True
+                    blind = (transition.blind_ante, transition.prev.blind_on_deck)
+                    if blind in blind_wins:
+                        blind_wins[blind] = True
                 #get the reward for the step
                 reward = REWARD_FN(transition)
                 #update DQN
-                self.update(obs, action_id, reward, next_obs, terminated or truncated)
+                cached_encoded_state = self.update(
+                    encoded_state,
+                    action_id,
+                    reward,
+                    next_obs,
+                    info["game"],
+                    terminated or truncated,
+                )
+                progress.update(1)
 
             #if the game ended
             if terminated or truncated:
 
                 #log the win_rates to TensorBoard
-                for name, won in blind_wins.items():
-                    windows[name].append(bool(won))
+                for blind, won in blind_wins.items():
+                    windows[blind].append(won)
                 self.log_blind_win_rates(windows)
 
                 #If ready, start an eval session
@@ -233,12 +282,14 @@ class DQNTrainer:
                     next_eval_step = self.steps + self.eval_freq
 
                 #reset game and wins dict
-                obs, _, _ = self.env.reset()
-                blind_wins = {name: False for name in blind_wins}
+                obs, _, info = self.env.reset()
+                cached_encoded_state = None
+                blind_wins = dict.fromkeys(windows, False)
 
             #otherwise continue
             else:
                 obs = next_obs
 
+        progress.close()
         #save the final model
         self.save_checkpoint("final")

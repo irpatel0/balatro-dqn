@@ -1,15 +1,17 @@
-"""Convert Jackdaw observations into fixed-shape model features."""
-
+from itertools import combinations
 import numpy as np
+from jackdaw.core import IllegalActionError
 from jackdaw.engine.data import load
+from jackdaw.env.game_interface import game_state
 from jackdaw.env.observation import NUM_CENTER_KEYS
 
 
 STATE_CONTEXT_INDICES = (
-    13, 14, 18, 19, 20, 234,
-    *range(211, 229),
-    230, 231,
+    13, 14, 18, 19, 20, 234, #hands left, discards left, blind score, curr score, progress, urgency
+    *range(211, 229), #hand-type indicators, flush/straight prox
+    230, 231, #flush/stright drawouts
 )
+
 _JOKER_KEYS = sorted(
     key for key, center in load("centers").items()
     if center.get("set") == "Joker"
@@ -24,7 +26,6 @@ _JOKER_INDEX_BY_CENTER_ID = {
 
 
 class ObservationEncoder:
-    """Encode hand cards, selected game context, and owned Jokers."""
 
     def encode_cards(self, cards, max_cards=8):
         cards_arr = np.array(cards, dtype=np.float32)
@@ -68,14 +69,32 @@ class ObservationEncoder:
                 present[joker_index] = 1.0
         return present
 
-    def encode_observation(self, obs):
-        """Return card, game-context, and Joker features for one observation."""
+    def encode_scores(self, game):
+        #store the scores for all 218 moves
+        scores = np.zeros(218, dtype=np.float32)
+        hand_size = min(len(game.hand), 8)
+        score_index = 0
+
+        #add the score of the hand to the corresponding index
+        for size in range(1, 6):
+            for combo in combinations(range(8), size):
+                if combo[-1] < hand_size:
+                    try:
+                        scores[score_index] = game.preview_play(combo).total
+                    except IllegalActionError:
+                        pass
+                score_index += 1
+
+        #normalize the score to the remaining chips in the hand
+        state = game_state(game)
+        remaining = max(1, state.blind_chips - state.chips)
+        norm_score = np.clip(np.log1p(scores) / np.log1p(np.float32(remaining)), 0, 2)
+        return norm_score
+
+    def encode_observation(self, obs, game):
         return (
             self.encode_cards(obs.entities["hand_card"]),
             self.encode_game(obs.global_context),
             self.encode_jokers(obs.entities["joker"]),
+            self.encode_scores(game),
         )
-
-    def encode_state(self, obs):
-        """Return encoded cards, selected game context, and Joker presence."""
-        return self.encode_observation(obs)

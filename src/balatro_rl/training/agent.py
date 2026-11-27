@@ -16,12 +16,13 @@ VALID_MASKS = [
 
 class Agent_DQN:
 
-    def __init__(self):
+    def __init__(self, env=None):
+        self.env = env
         self.encoder = ObservationEncoder()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.policy_net = DQN().to(self.device)
 
-    def get_valid_action_ids(self, obs):
+    def get_valid_action_ids(self, obs, game=None):
         num_masks = len(VALID_MASKS)
         game_phase_vec = obs.global_context[:6]
         phase_idx = int(np.argmax(game_phase_vec)) if np.any(game_phase_vec == 1) else -1
@@ -30,17 +31,25 @@ class Agent_DQN:
 
         hand_size = min(len(obs.entities["hand_card"]), 8)
         available_bits = (1 << hand_size) - 1
+        forced_index = None
+        if game is not None:
+            forced_index = next(
+                (index for index, card in enumerate(game.hand)
+                 if card.ability.get("forced_selection")),
+                None,
+            )
         allowed_action_types = [0] if obs.global_context[14] == 0 else [0, 1]
         return [
             action_type * num_masks + mask_idx
             for action_type in allowed_action_types
             for mask_idx, card_mask in enumerate(VALID_MASKS)
             if card_mask & ~available_bits == 0
+            and (forced_index is None or card_mask & (1 << forced_index))
         ]
 
-    def make_action(self, obs, epsilon=0):
+    def make_action(self, obs, game=None, epsilon=0, encoded_state=None):
         #get a list of all valid actions
-        valid_ids = self.get_valid_action_ids(obs)
+        valid_ids = self.get_valid_action_ids(obs, game)
 
         #exploration, play a random valid action
         if random.random() < epsilon:
@@ -50,13 +59,16 @@ class Agent_DQN:
         else:
             with torch.no_grad():
                 #Encode the observation into a contexts
-                card_context, game_context, joker_context = self.encoder.encode_state(obs)
-                card_context = torch.as_tensor(card_context, dtype=torch.float32, device=self.device).unsqueeze(0)
-                game_context = torch.as_tensor(game_context, dtype=torch.float32, device=self.device).unsqueeze(0)
-                joker_context = torch.as_tensor(joker_context, dtype=torch.float32, device=self.device).unsqueeze(0)
+                if encoded_state is None:
+                    encoded_state = self.encoder.encode_observation(obs, game)
+                
+                features = [
+                    torch.as_tensor(feature, dtype=torch.float32, device=self.device).unsqueeze(0)
+                    for feature in encoded_state
+                ]
 
                 #obtain the Q-values for each action
-                q_values = self.policy_net(card_context, game_context, joker_context)[0]
+                q_values = self.policy_net(*features)[0]
 
                 #get the action for the max valid Q-value 
                 valid_ids_tensor = torch.as_tensor(valid_ids, dtype=torch.long, device=self.device)

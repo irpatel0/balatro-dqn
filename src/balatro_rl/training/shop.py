@@ -12,6 +12,7 @@ def shop_heuristic(obs):
     # Buy ordinary affordable Jokers only while below the cap.
     if jokers_owned < 5:
         for shop_index, item in enumerate(shop_items):
+
             is_joker = np.isclose(item[1], 2 / 9)
             is_affordable = item[3] == 1
             is_negative = np.isclose(item[5], 1.0)
@@ -19,4 +20,5 @@ def shop_heuristic(obs):
             if is_joker and is_affordable and not is_negative:
                 return FactoredAction(action_type=BUY_CARD, entity_target=shop_index)
 
+    #return shop after viewing all shop items or at max jokers
     return FactoredAction(action_type=NEXT_ROUND)  # leave shop

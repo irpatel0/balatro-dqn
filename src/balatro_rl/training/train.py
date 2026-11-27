@@ -1,5 +1,3 @@
-"""Training orchestration and all mutable DQN training state."""
-
 from collections import deque
 from datetime import datetime
 import os
@@ -14,15 +12,16 @@ from tqdm import tqdm
 
 from jackdaw.env import FactoredAction, ShapedReward, Transition
 from ..evaluation.runner import generate_action
-from ..agents.shop import shop_heuristic
+from .shop import shop_heuristic
 
+#Reward function
 REWARD_FN = ShapedReward(
-    step_cost=0.000,
-    shop_step_cost=0.0,
-    blind_beaten=1.0,
-    boss_beaten=1.0,
-    hands_left=0.01,
-    score_progress=0.05,
+    step_cost=0.000, #cost per step
+    shop_step_cost=0.0, #cost per shop step
+    blind_beaten=1.0, # 1/8 * Ante * Val
+    boss_beaten=1.0, # 1/8 * Ante * Val
+    hands_left=0.01, 
+    score_progress=0.05, 
     win=0.0,
     loss=0.25,
 )
@@ -84,11 +83,11 @@ class DQNTrainer:
         torch.save(self.agent.policy_net.state_dict(), path)
         return path
 
-    def _sample_batch(self):
+    def sample_batch(self):
         return random.sample(self.replay_buffer, self.batch_size)
 
     def _optimize(self):
-        transitions = self._sample_batch()
+        transitions = self.sample_batch()
         states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
         state_cards, state_context, state_jokers = zip(*states)
         next_cards, next_context, next_jokers = zip(*next_states)

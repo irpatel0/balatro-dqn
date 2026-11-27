@@ -3,16 +3,12 @@ import sys
 import time
 from pathlib import Path
 
-_package_src = str(Path(__file__).resolve().parent / "src")
-if _package_src not in sys.path:
-    sys.path.insert(0, _package_src)
-
 from balatro_rl.envs import make_simulated_env, make_live_env
 from balatro_rl.evaluation.demo import play_demo
 from balatro_rl.evaluation.final import evaluate_final
 from balatro_rl.evaluation.seed_search import find_strong_seed
-from balatro_rl.agents.dqn import Agent_DQN
-from balatro_rl.training.trainer import DQNTrainer
+from balatro_rl.training.agent import Agent_DQN
+from balatro_rl.training.train import DQNTrainer
 
 
 def parse():
@@ -24,11 +20,11 @@ def parse():
     parser.add_argument("--seed_search_attempts", type=int, default=100_000)
     parser.add_argument("--final_eval_episodes", type=int, default=10_000)
     parser.add_argument("--final_eval_output", default="outputs/evaluations/final_10000.csv")
-    from argument import add_arguments
+    from args import add_arguments
     return add_arguments(parser).parse_args()
 
 
-def run(args, record_video=False):
+def run(args):
     start_time = time.time()
 
     if args.train_dqn:

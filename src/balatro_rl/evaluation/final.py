@@ -7,7 +7,7 @@ from jackdaw.env import BalatroEnvironment, DirectAdapter
 
 from ..agents.dqn import Agent_DQN
 from ..envs import make_simulated_env
-from ..training.trainer import DQNTrainer
+from ..agents.trainer import DQNTrainer
 from .runner import run_episode
 
 BLINDS = [(ante, blind) for ante in range(1, 4) for blind in ("Small", "Big", "Boss")]

@@ -5,8 +5,8 @@ import numpy as np
 import torch
 
 from jackdaw.env import FactoredAction
-from ..models.dqn import DQN
-from ..observations.encoder import ObservationEncoder, STATE_CONTEXT_INDICES
+from .DQN import DQN
+from .encoder import ObservationEncoder
 
 VALID_MASKS = [
     sum(1 << i for i in combo)
@@ -15,17 +15,11 @@ VALID_MASKS = [
 ]
 
 class Agent_DQN:
-    """DQN policy: encode observations and choose valid hand actions."""
 
-    def __init__(self, env):
-        self.env = env
+    def __init__(self):
         self.encoder = ObservationEncoder()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.policy_net = DQN().to(self.device)
-        self.output_dim = 436
-
-    def encode_state(self, obs):
-        return self.encoder.encode_state(obs)
 
     def get_valid_action_ids(self, obs):
         num_masks = len(VALID_MASKS)
@@ -44,8 +38,7 @@ class Agent_DQN:
             if card_mask & ~available_bits == 0
         ]
 
-    def make_action(self, obs, epsilon=0.0):
-
+    def make_action(self, obs, epsilon=0):
         #get a list of all valid actions
         valid_ids = self.get_valid_action_ids(obs)
 
@@ -57,7 +50,7 @@ class Agent_DQN:
         else:
             with torch.no_grad():
                 #Encode the observation into a contexts
-                card_context, game_context, joker_context = self.encode_state(obs)
+                card_context, game_context, joker_context = self.encoder.encode_state(obs)
                 card_context = torch.as_tensor(card_context, dtype=torch.float32, device=self.device).unsqueeze(0)
                 game_context = torch.as_tensor(game_context, dtype=torch.float32, device=self.device).unsqueeze(0)
                 joker_context = torch.as_tensor(joker_context, dtype=torch.float32, device=self.device).unsqueeze(0)

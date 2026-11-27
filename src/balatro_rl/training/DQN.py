@@ -16,9 +16,11 @@ class DQN(nn.Module):
 
     def forward(self, cards, game, jokers):
         batch_size = cards.shape[0]
+        
         cards = cards.float().reshape(batch_size, -1)
         game = game.float().reshape(batch_size, -1)
         jokers = jokers.float().reshape(batch_size, -1)
+
         return self.network(torch.cat([cards, game, jokers], dim=1))
 
 #TODO May want to consider nn.Embedding

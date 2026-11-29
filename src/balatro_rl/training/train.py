@@ -27,6 +27,7 @@ REWARD_FN = ShapedReward(
     win=0.0,
     loss=0.25,
 )
+ANTE_3_BOSS_BONUS = 1.0
 
 class DQNTrainer:
 
@@ -226,6 +227,7 @@ class DQNTrainer:
 
             #take that action in the env
             next_obs, terminated, truncated, mask, info = self.env.step(action)
+            episode_done = terminated or truncated
 
             #If we were in the playing phase
             if phase == GamePhase.SELECTING_HAND:
@@ -238,6 +240,9 @@ class DQNTrainer:
                         blind_wins[blind] = True
                 #get the reward for the step
                 reward = REWARD_FN(transition)
+                if transition.boss_beaten and transition.blind_ante == 3:
+                    reward += ANTE_3_BOSS_BONUS
+                    episode_done = True
                 #update DQN
                 cached_encoded_state = self.update(
                     encoded_state,
@@ -245,12 +250,12 @@ class DQNTrainer:
                     reward,
                     next_obs,
                     info["game"],
-                    terminated or truncated,
+                    episode_done,
                 )
                 progress.update(1)
 
             #if the game ended
-            if terminated or truncated:
+            if episode_done:
 
                 #log the win_rates to TensorBoard
                 for blind, won in blind_wins.items():

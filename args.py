@@ -29,10 +29,10 @@ def add_arguments(parser):
     parser.add_argument('--window_size', type=int, default=100,
                         help='number of episodes in the moving reward average')
     
-    parser.add_argument('--save_path', default='ScoreAware',
+    parser.add_argument('--save_path', default='UpdatedShop_Signal',
                         help='name for checkpoints')
     
-    parser.add_argument('--log_name', default='ScoreAware',
+    parser.add_argument('--log_name', default='UpdatedShop_Signal',
                         help='optional TensorBoard run name; a timestamp is appended for uniqueness')
     
     parser.add_argument('--target_update_freq', type=int, default=2000,

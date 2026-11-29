@@ -47,6 +47,29 @@ class Agent_DQN:
             and (forced_index is None or card_mask & (1 << forced_index))
         ]
 
+
+    #Given an action_id, turn it into a FactoredAction for the env
+    @staticmethod
+    def playing_action(action_id):
+        action_type, mask_index = divmod(action_id, len(VALID_MASKS))
+        card_mask = VALID_MASKS[mask_index]
+        return FactoredAction(
+            action_type=action_type,
+            card_target=tuple(i for i in range(8) if card_mask & (1 << i)),
+            entity_target=None,
+        )
+
+    #Gather Q-values
+    def playing_q_values(self, encoded_state):
+        features = [
+            torch.as_tensor(feature, dtype=torch.float32, device=self.device).unsqueeze(0)
+            for feature in encoded_state
+        ]
+        with torch.no_grad():
+            Q_vals = self.policy_net(*features)[0]
+        return Q_vals
+
+    
     def make_playing_action(self, obs, game, epsilon, encoded_state=None):
         #get a list of all valid actions
         valid_ids = self.get_valid_action_ids(obs, game)
@@ -55,35 +78,12 @@ class Agent_DQN:
         if random.random() < epsilon:
             action_id = int(np.random.choice(valid_ids))
 
-        #exploitation
         else:
-            with torch.no_grad():
-                #Encode the observation into a contexts
-                if encoded_state is None:
-                    encoded_state = self.encoder.encode_observation(obs, game)
-                
-                features = [
-                    torch.as_tensor(feature, dtype=torch.float32, device=self.device).unsqueeze(0)
-                    for feature in encoded_state
-                ]
+            if encoded_state is None:
+                encoded_state = self.encoder.encode_observation(obs, game)
+            q_values = self.playing_q_values(encoded_state)
+            valid_ids_tensor = torch.as_tensor(valid_ids, dtype=torch.long, device=self.device)
+            best_valid_idx = q_values[valid_ids_tensor].argmax().item()
+            action_id = valid_ids[best_valid_idx]
 
-                #obtain the Q-values for each action
-                q_values = self.policy_net(*features)[0]
-
-                #get the action for the max valid Q-value 
-                valid_ids_tensor = torch.as_tensor(valid_ids, dtype=torch.long, device=self.device)
-                best_valid_idx = q_values[valid_ids_tensor].argmax().item()
-                action_id = valid_ids[best_valid_idx]
-
-        #turn the action into a FactoredAction for the env
-        num_masks = len(VALID_MASKS)
-        action_type = action_id // num_masks
-        card_mask = VALID_MASKS[action_id % num_masks]
-        card_indices = tuple(i for i in range(8) if card_mask & (1 << i))
-        action = FactoredAction(
-            action_type=action_type,
-            card_target=card_indices,
-            entity_target=None,
-        )
-
-        return action_id, action
+        return action_id, self.playing_action(action_id)

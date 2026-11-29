@@ -1,5 +1,6 @@
 from collections import deque
 from datetime import datetime
+import math
 import os
 import random
 
@@ -45,6 +46,7 @@ class DQNTrainer:
         self.epsilon_start = args.epsilon_start
         self.epsilon_end = args.epsilon_end
         self.decay_steps = args.decay_steps
+        self.teacher_decay_steps = args.teacher_decay_steps
         self.batch_size = args.batch_size
         self.learning_rate = args.learning_rate
         self.gamma = args.gamma
@@ -91,17 +93,47 @@ class DQNTrainer:
     def sample_batch(self):
         return random.sample(self.replay_buffer, self.batch_size)
 
+    def teacher_action_id(self, proposed_action_id, encoded_state):
+        if self.steps >= self.teacher_decay_steps:
+            return proposed_action_id
+
+        scores = encoded_state[-1]
+        if proposed_action_id < len(scores) and scores[proposed_action_id] >= 1.0:
+            return proposed_action_id
+        clearing_ids = np.flatnonzero(scores >= 1.0)
+        if not clearing_ids.size or random.random() >= 1 - self.steps / self.teacher_decay_steps:
+            return proposed_action_id
+
+        q_values = self.agent.playing_q_values(encoded_state)
+        candidates = torch.as_tensor(clearing_ids, dtype=torch.long, device=self.device)
+        return int(clearing_ids[q_values[candidates].argmax().item()])
+
+    def clear_ranking_loss(self, q_values, actions, scores, margin=0.1):
+        #create a mask that shows which actions would have cleared
+        clearing = F.pad(scores >= 1.0, (0, q_values.size(1) - scores.size(1)))
+        #find which states had a clear that wasn't taken
+        missed_clear = clearing.any(dim=1, keepdim=True) & ~clearing.gather(1, actions)
+        #Get the highest Q-value of clearing actions
+        best_clear_q = q_values.masked_fill(~clearing, -torch.inf).amax(dim=1, keepdim=True)
+        #Get the Q-value of the action actually chosen
+        chosen_q = q_values.gather(1, actions)
+        #Get the penalty (which is how far the Q-value of the best move was from the Q-value of the chosen action)
+        penalties = F.relu(margin + chosen_q - best_clear_q.masked_fill(~missed_clear, torch.inf))
+        return penalties.sum() / missed_clear.sum().clamp_min(1)
+
+
     def optimize(self):
         #sample a batch of transitions
         transitions = self.sample_batch()
 
         #extract the transition vals
-        states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
+        states, executed_actions, proposed_actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
         state_features = [
             torch.tensor(np.array(values), dtype=torch.float32, device=self.device)
             for values in zip(*states)
         ]
-        actions = torch.tensor(actions, dtype=torch.int64, device=self.device).unsqueeze(1)
+        executed_actions = torch.tensor(executed_actions, dtype=torch.long, device=self.device).unsqueeze(1)
+        proposed_actions = torch.tensor(proposed_actions, dtype=torch.long, device=self.device).unsqueeze(1)
         rewards = torch.tensor(rewards, dtype=torch.float32, device=self.device).unsqueeze(1)
         next_features = [
             torch.tensor(np.array(values), dtype=torch.float32, device=self.device)
@@ -113,7 +145,8 @@ class DQNTrainer:
         ).unsqueeze(1)
 
         #get the models estimation of the Q values at the current state
-        current_q = self.agent.policy_net(*state_features).gather(1, actions)
+        q_values = self.agent.policy_net(*state_features)
+        current_q = q_values.gather(1, executed_actions)
         with torch.no_grad():
             #get the policy model's estimation of the Q values at the next state
             next_q = self.agent.policy_net(*next_features)
@@ -134,21 +167,32 @@ class DQNTrainer:
             target_q = self.target_net(*next_features).gather(1, next_actions)
             target_q = target_q * has_next_actions
 
-        #loss and backprop (clip gradients)
+        #the loss is a combination of standard TD loss + a penalty for choosing non-clearing hands
         target = rewards + self.gamma * target_q * (1 - dones)
-        loss = F.smooth_l1_loss(current_q, target)
+        td_loss = F.smooth_l1_loss(current_q, target)
+
+        ranking_loss = self.clear_ranking_loss(q_values, proposed_actions, state_features[-1])
+
+        loss = td_loss + 0.1 * ranking_loss
+
+        if self.steps % 100 == 0:
+            self.writer.add_scalar("Training/Clear_Ranking_Loss", ranking_loss.item(), self.steps)
+            self.writer.add_scalar("Training/TD_Loss", td_loss.item(), self.steps)
+
+        #loss (clip gradients)
         self.optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_value_(self.agent.policy_net.parameters(), 100)
         self.optimizer.step()
 
-    def update(self, encoded_state, action_id, reward, next_state, next_game, done):
+    def update(self, encoded_state, executed_action_id, proposed_action_id, reward, next_state, next_game, done):
 
         #encode the state and add to the buffer
         encoded_next_state = self.agent.encoder.encode_observation(next_state, next_game)
         self.replay_buffer.append((
             encoded_state,
-            action_id,
+            executed_action_id,
+            proposed_action_id,
             reward,
             encoded_next_state,
             done,
@@ -223,7 +267,13 @@ class DQNTrainer:
             cached_encoded_state = None
 
             #generate an action
-            action_id, action = generate_action(self.agent, obs, mask, info, self.epsilon, encoded_state)
+            proposed_action_id, action = generate_action(self.agent, obs, mask, info, self.epsilon, encoded_state)
+            executed_action_id = proposed_action_id
+            #Use the teacher to refine an action
+            if phase == GamePhase.SELECTING_HAND:
+                executed_action_id = self.teacher_action_id(proposed_action_id, encoded_state)
+                if executed_action_id != proposed_action_id:
+                    action = self.agent.playing_action(executed_action_id)
 
             #take that action in the env
             next_obs, terminated, truncated, mask, info = self.env.step(action)
@@ -243,10 +293,19 @@ class DQNTrainer:
                 if transition.boss_beaten and transition.blind_ante == 3:
                     reward += ANTE_3_BOSS_BONUS
                     episode_done = True
+
+                # Keep using the hard-coded actions until we reach the next DQN action
+                while not episode_done and info["state"].phase != GamePhase.SELECTING_HAND:
+                    _, action = generate_action(self.agent, next_obs, mask, info, self.epsilon, None)
+                    next_obs, terminated, truncated, mask, info = self.env.step(action)
+                    episode_done = terminated or truncated
+                    reward += REWARD_FN(Transition.from_step(action, terminated, truncated, info))
+
                 #update DQN
                 cached_encoded_state = self.update(
                     encoded_state,
-                    action_id,
+                    executed_action_id,
+                    proposed_action_id,
                     reward,
                     next_obs,
                     info["game"],

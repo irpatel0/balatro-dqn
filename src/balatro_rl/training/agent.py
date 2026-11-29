@@ -47,7 +47,7 @@ class Agent_DQN:
             and (forced_index is None or card_mask & (1 << forced_index))
         ]
 
-    def make_action(self, obs, game=None, epsilon=0, encoded_state=None):
+    def make_playing_action(self, obs, game, epsilon, encoded_state=None):
         #get a list of all valid actions
         valid_ids = self.get_valid_action_ids(obs, game)
 

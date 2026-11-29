@@ -10,9 +10,11 @@ import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from jackdaw.env import FactoredAction, ShapedReward, Transition
+from jackdaw.env import ShapedReward, Transition
+from jackdaw.engine.actions import GamePhase
+
 from ..evaluation.training import evaluate_training
-from .shop import shop_heuristic
+from ..action_selection import generate_action
 
 #Reward function
 REWARD_FN = ShapedReward(
@@ -191,27 +193,8 @@ class DQNTrainer:
             self.save_checkpoint("best")
         return rate
 
-    def generate_action(self, obs, game, encoded_state, phase_idx):
-
-        #Blind select -> start round
-        if phase_idx == 0:
-            return None, FactoredAction(action_type=2)
-        #Playing phase -> make action
-        if phase_idx == 1:
-            return self.agent.make_action(
-                obs, game, epsilon=self.epsilon, encoded_state=encoded_state
-            )
-        #End of level -> move to shop
-        if phase_idx == 2:
-            return None, FactoredAction(action_type=4)
-        #Shop -> make shop decision
-        if phase_idx == 3:
-            return None, shop_heuristic(obs)
-        return None, FactoredAction(action_type=6)
-
-
     def train(self):
-        obs, _, info = self.env.reset()
+        obs, mask, info = self.env.reset()
         print("=== Training Started ===")
 
         #tracking win-rates over 100 eps, and next eval step
@@ -227,12 +210,10 @@ class DQNTrainer:
         progress = tqdm(total=self.total_steps, initial=self.steps, unit="decision")
         while self.steps < self.total_steps:
 
-            #get the current phase
-            phase = obs.global_context[:6]
-            phase_idx = int(np.argmax(phase)) if np.any(phase == 1) else -1
+            phase = info["state"].phase
 
             #encoding states is expensive, so save a cache if we are still in playing phase
-            if phase_idx == 1:
+            if phase == GamePhase.SELECTING_HAND:
                 encoded_state = cached_encoded_state
                 if encoded_state is None:
                     encoded_state = self.agent.encoder.encode_observation(obs, info["game"])
@@ -241,16 +222,16 @@ class DQNTrainer:
             cached_encoded_state = None
 
             #generate an action
-            action_id, FactoredAction = self.generate_action(obs, info["game"], encoded_state, phase_idx)
+            action_id, action = generate_action(self.agent, obs, mask, info, self.epsilon, encoded_state)
 
             #take that action in the env
-            next_obs, terminated, truncated, _, info = self.env.step(FactoredAction)
+            next_obs, terminated, truncated, mask, info = self.env.step(action)
 
             #If we were in the playing phase
-            if action_id is not None:
+            if phase == GamePhase.SELECTING_HAND:
                 self.steps += 1
                 #update the sliding window of win-rates
-                transition = Transition.from_step(FactoredAction, terminated, truncated, info)
+                transition = Transition.from_step(action, terminated, truncated, info)
                 if transition.blind_beaten:
                     blind = (transition.blind_ante, transition.prev.blind_on_deck)
                     if blind in blind_wins:
@@ -282,7 +263,7 @@ class DQNTrainer:
                     next_eval_step = self.steps + self.eval_freq
 
                 #reset game and wins dict
-                obs, _, info = self.env.reset()
+                obs, mask, info = self.env.reset()
                 cached_encoded_state = None
                 blind_wins = dict.fromkeys(windows, False)
 

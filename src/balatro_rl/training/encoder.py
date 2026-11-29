@@ -24,7 +24,6 @@ _JOKER_INDEX_BY_CENTER_ID = {
     _CENTER_IDS[key]: index for index, key in enumerate(_JOKER_KEYS)
 }
 
-
 class ObservationEncoder:
 
     def encode_cards(self, cards, max_cards=8):

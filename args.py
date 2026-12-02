@@ -17,9 +17,6 @@ def add_arguments(parser):
     parser.add_argument('--decay_steps', type=int, default=750000,
                         help='number of playing decisions over which epsilon decays')
 
-    parser.add_argument('--teacher_decay_steps', type=int, default=750000,
-                        help='playing decisions over which teacher intervention fades to zero (0 disables it)')
-    
     parser.add_argument('--batch_size', type=int, default=64,
                         help='batch size')
     

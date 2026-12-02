@@ -3,7 +3,7 @@ import torch.nn as nn
 
 
 class DQN(nn.Module):
-    def __init__(self, card_context_dim=144, game_context_dim=26, joker_context_dim=150, score_context_dim=218, num_actions=436):
+    def __init__(self, card_context_dim=144, game_context_dim=55, joker_context_dim=150, score_context_dim=218, num_actions=436):
         super().__init__()
 
         self.network = nn.Sequential(

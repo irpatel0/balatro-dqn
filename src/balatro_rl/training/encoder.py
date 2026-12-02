@@ -2,6 +2,7 @@ from itertools import combinations
 import numpy as np
 from jackdaw.core import IllegalActionError
 from jackdaw.engine.data import load
+from jackdaw.engine.actions import GamePhase
 from jackdaw.env.game_interface import game_state
 from jackdaw.env.observation import NUM_CENTER_KEYS
 
@@ -11,6 +12,10 @@ STATE_CONTEXT_INDICES = (
     *range(211, 229), #hand-type indicators, flush/straight prox
     230, 231, #flush/stright drawouts
 )
+
+_BOSS_INDEX = {key: i for i, key in enumerate(sorted(
+    key for key, blind in load("blinds").items() if blind.get("boss")
+))}
 
 _JOKER_KEYS = sorted(
     key for key, center in load("centers").items()
@@ -50,10 +55,19 @@ class ObservationEncoder:
         debuffs = cards_arr[:, 6:7].astype(np.float32)
         return np.concatenate([rank_onehot, suit_onehot, debuffs], axis=-1).reshape(-1)
 
-    def encode_game(self, global_context):
-        return np.asarray(
-            global_context[list(STATE_CONTEXT_INDICES)], dtype=np.float32
-        )
+    def encode_game(self, global_context, game):
+        #game context
+        context = np.asarray(global_context[list(STATE_CONTEXT_INDICES)], dtype=np.float32)
+        #zero array for the boss context
+        boss_context = np.zeros(len(_BOSS_INDEX) + 1, dtype=np.float32)
+        #Get the current boss index and set the one-hot encoding
+        snapshot = game.to_dict()
+        scheduled = snapshot["round_resets"]["blind_choices"]["Boss"]
+        boss_context[_BOSS_INDEX[scheduled]] = 1.0
+        #If we are currently 
+        if game.phase == GamePhase.SELECTING_HAND and snapshot["blind"]["key"] == scheduled:
+            boss_context[-1] = True
+        return np.concatenate((context, boss_context))
 
     def encode_jokers(self, jokers):
         """Return a multi-hot vector for the Joker centers present in the run."""
@@ -93,7 +107,7 @@ class ObservationEncoder:
     def encode_observation(self, obs, game):
         return (
             self.encode_cards(obs.entities["hand_card"]),
-            self.encode_game(obs.global_context),
+            self.encode_game(obs.global_context, game),
             self.encode_jokers(obs.entities["joker"]),
             self.encode_scores(game),
         )

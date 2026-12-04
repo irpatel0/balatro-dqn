@@ -1,6 +1,5 @@
 from collections import deque
 from datetime import datetime
-import math
 import os
 import random
 
@@ -16,6 +15,7 @@ from jackdaw.engine.actions import GamePhase
 
 from ..evaluation.training import evaluate_training
 from ..action_selection import generate_action
+from .buffer import ReplayBuffer
 
 #Reward function
 REWARD_FN = ShapedReward(
@@ -60,7 +60,7 @@ class DQNTrainer:
         self.target_net.eval()
 
         self.optimizer = optim.Adam(agent.policy_net.parameters(), lr=self.learning_rate)
-        self.replay_buffer = deque(maxlen=self.buffer_size)
+        self.replay_buffer = ReplayBuffer(self.buffer_size, self.batch_size)
         self.steps = 0
         self.epsilon = self.epsilon_start
         self.best_eval_win_rate = -1.0
@@ -89,9 +89,6 @@ class DQNTrainer:
         path = os.path.join("outputs", "checkpoints", f"{self.save_path}_{suffix}.pth")
         torch.save(self.agent.policy_net.state_dict(), path)
 
-    def sample_batch(self):
-        return random.sample(self.replay_buffer, self.batch_size)
-
     def clear_ranking_loss(self, q_values, actions, scores, margin=0.1):
         #create a mask that shows which actions would have cleared
         clearing = F.pad(scores >= 1.0, (0, q_values.size(1) - scores.size(1)))
@@ -108,7 +105,7 @@ class DQNTrainer:
 
     def optimize(self):
         #sample a batch of transitions
-        transitions = self.sample_batch()
+        transitions = self.replay_buffer.sample_batch()
 
         #extract the transition vals
         states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
@@ -172,7 +169,7 @@ class DQNTrainer:
 
         #encode the state and add to the buffer
         encoded_next_state = self.agent.encoder.encode_observation(next_state, next_game)
-        self.replay_buffer.append((
+        self.replay_buffer.add_transition((
             encoded_state,
             action_id,
             reward,
@@ -186,7 +183,7 @@ class DQNTrainer:
         self.writer.add_scalar("Training/Reward", reward, self.steps)
 
         #return if we have not reached the buffer yet
-        if len(self.replay_buffer) < self.train_buffer:
+        if self.replay_buffer.length() < self.train_buffer:
             return encoded_next_state
 
         #optimize every 4 update steps

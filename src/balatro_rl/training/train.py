@@ -15,7 +15,7 @@ from jackdaw.engine.actions import GamePhase
 
 from ..evaluation.training import evaluate_training
 from ..action_selection import generate_action
-from .buffer import ReplayBuffer
+from .buffer import PrioritizedReplayBuffer, ReplayBuffer
 
 #Reward function
 REWARD_FN = ShapedReward(
@@ -55,15 +55,33 @@ class DQNTrainer:
         self.eval_freq = args.eval_freq
         self.eval_episodes = args.eval_episodes
 
+        #per args
+        self.use_per = args.use_per
+        self.per_alpha = args.alpha
+        self.per_beta_start = args.beta_start
+        self.per_eps = args.per_eps
+
         #target network
         self.target_net = type(agent.policy_net)().to(self.device)
         self.target_net.load_state_dict(agent.policy_net.state_dict())
         self.target_net.eval()
 
+        #optimizer
         self.optimizer = optim.Adam(agent.policy_net.parameters(), lr=self.learning_rate)
-        self.replay_buffer = ReplayBuffer(self.buffer_size, self.batch_size, self.n_step, self.gamma)
+
+        #replay buffer
+        if self.use_per:
+            self.replay_buffer = PrioritizedReplayBuffer(
+                self.buffer_size, self.batch_size, self.n_step, self.gamma, self.per_alpha, self.per_eps
+            )
+        else:
+            self.replay_buffer = ReplayBuffer(
+                self.buffer_size, self.batch_size, self.n_step, self.gamma
+            )
+        
         self.steps = 0
         self.epsilon = self.epsilon_start
+        self.beta = self.per_beta_start
         self.best_eval_win_rate = -1.0
 
         os.makedirs("outputs/checkpoints", exist_ok=True)
@@ -76,7 +94,6 @@ class DQNTrainer:
             self.load_checkpoint(
                 os.path.join("outputs", "checkpoints", f"{self.save_path}_final.pth")
             )
-            
 
     def load_checkpoint(self, path):
         print("loading trained model")
@@ -90,7 +107,7 @@ class DQNTrainer:
         path = os.path.join("outputs", "checkpoints", f"{self.save_path}_{suffix}.pth")
         torch.save(self.agent.policy_net.state_dict(), path)
 
-    def clear_ranking_loss(self, q_values, actions, scores, margin=0.1):
+    def clear_ranking_loss(self, q_values, actions, scores, IS_weights):
         #create a mask that shows which actions would have cleared
         clearing = F.pad(scores >= 1.0, (0, q_values.size(1) - scores.size(1)))
         #find which states had a clear that wasn't taken
@@ -100,13 +117,18 @@ class DQNTrainer:
         #Get the Q-value of the action actually chosen
         chosen_q = q_values.gather(1, actions)
         #Get the penalty (which is how far the Q-value of the best move was from the Q-value of the chosen action)
+        margin = 0.1
         penalties = F.relu(margin + chosen_q - best_clear_q.masked_fill(~missed_clear, torch.inf))
-        return penalties.sum() / missed_clear.sum().clamp_min(1)
+        if IS_weights is not None:
+            #Weight the penalties by the importance sampling weights so freq samples don't overpower
+            return (IS_weights * penalties).sum() / IS_weights[missed_clear].sum().clamp_min(1e-8)
+        else:
+            penalties.sum() / missed_clear.sum().clamp_min(1)
 
 
     def optimize(self):
         #sample a batch of transitions
-        transitions = self.replay_buffer.sample_batch()
+        transitions, indices, IS_weights = self.replay_buffer.sample_batch(self.beta)
 
         #extract the transition vals
         states, actions, rewards, next_states, dones, next_valid_ids, gammas = zip(*transitions)
@@ -125,6 +147,7 @@ class DQNTrainer:
             [bool(ids) for ids in next_valid_ids], dtype=torch.float32, device=self.device
         ).unsqueeze(1)
         gammas = torch.tensor(gammas, dtype=torch.float32, device=self.device).unsqueeze(1)
+        IS_weights = torch.tensor(IS_weights, dtype=torch.float32, device=self.device).unsqueeze(1)
 
         #get the models estimation of the Q values at the current state
         q_values = self.agent.policy_net(*state_features)
@@ -149,23 +172,35 @@ class DQNTrainer:
             target_q = self.target_net(*next_features).gather(1, next_actions)
             target_q = target_q * has_next_actions
 
-        #the loss is a combination of standard TD loss + a penalty for choosing non-clearing hands
+        #the loss is a combination of standard TD loss + a scaled penalty for choosing non-clearing hands
+        #extract the td_errors for the PER
+        #Then scale the loss by the importance sampling weights so that frequent samples don't overpower
         target = rewards + gammas * target_q * (1 - dones)
-        td_loss = F.smooth_l1_loss(current_q, target)
+        td_errors = (target - current_q).detach().abs().squeeze(1)
+        td_loss = (IS_weights * F.smooth_l1_loss(current_q, target, reduction="none")).mean()
 
-        ranking_loss = self.clear_ranking_loss(q_values, actions, state_features[-1])
+        #penalty for choosing non-clearing hands when clears were available
+        ranking_loss = self.clear_ranking_loss(q_values, actions, state_features[-1], IS_weights)
 
+        #total loss
         loss = td_loss + 0.1 * ranking_loss
 
         if self.steps % 100 == 0:
             self.writer.add_scalar("Training/Clear_Ranking_Loss", ranking_loss.item(), self.steps)
             self.writer.add_scalar("Training/TD_Loss", td_loss.item(), self.steps)
+            self.writer.add_scalar("Training/PER_Beta", self.beta, self.steps)
+            if self.use_per:
+                self.writer.add_scalar("Training/Mean_TD_Error", td_errors.mean().item(), self.steps)
 
         #loss (clip gradients)
         self.optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_value_(self.agent.policy_net.parameters(), 100)
         self.optimizer.step()
+
+        #update the priorities based on how large the td error was
+        if self.use_per:
+            self.replay_buffer.update_priorities(indices, td_errors.cpu().numpy())
 
     def update(self, encoded_state, action_id, reward, next_state, next_game, done):
 
@@ -287,6 +322,12 @@ class DQNTrainer:
 
                 #update epsilon
                 self.epsilon = max(self.epsilon_end,self.epsilon - (self.epsilon_start - self.epsilon_end) / self.decay_steps)
+
+                #update beta (beta climbs linearly from start->totalsteps, starting from beta_start to 1)
+                #A higher beta means that weights will scale down learning on high prob samples
+                #beta = 0, learning is 1:1 with frequency; beta = 1, a high sampled transition is effectively normalized
+                if self.use_per:
+                    self.beta = min(1.0, self.per_beta_start + (1.0 - self.per_beta_start) * (self.steps / max(1, self.total_steps)))
 
                 #update TDQM
                 progress.update(1)

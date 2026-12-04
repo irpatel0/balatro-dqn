@@ -10,3 +10,4 @@
 /src/balatro_rl/models/__pycache__
 /src/balatro_rl/observations/__pycache__
 /src/balatro_rl/training/__pycache__
+good_seeds.txt

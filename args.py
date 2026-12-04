@@ -1,3 +1,20 @@
+import argparse
+
+
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def training_seed(value):
+    number = int(value)
+    if not 0 <= number < 2**32:
+        raise argparse.ArgumentTypeError("must be between 0 and 4294967295")
+    return number
+
+
 def add_arguments(parser):
     parser.add_argument('--total_steps', type=int, default=5000000,
                         help='total number of DQN play or discard decisions')
@@ -14,7 +31,7 @@ def add_arguments(parser):
     parser.add_argument('--epsilon_end', type=float, default=0.05,
                         help='minimum epsilon for exploration')
     
-    parser.add_argument('--decay_steps', type=int, default=2500000,
+    parser.add_argument('--decay_steps', type=int, default=250000,
                         help='number of playing decisions over which epsilon decays')
 
     parser.add_argument('--batch_size', type=int, default=64,
@@ -25,14 +42,23 @@ def add_arguments(parser):
     
     parser.add_argument('--gamma', type=float, default=0.99,
                         help='discount factor')
+
+    parser.add_argument('--n_step', type=positive_int, default=1,
+                        help='number of play or discard decisions in a TD return')
+
+    parser.add_argument('--per', action='store_true',
+                        help='use proportional prioritized experience replay')
+
+    parser.add_argument('--train_seed', type=training_seed, metavar='SEED',
+                        help='seed model initialization, exploration, replay, and training games')
     
     parser.add_argument('--window_size', type=int, default=500,
                         help='number of episodes in the moving reward average')
     
-    parser.add_argument('--save_path', default='ScoreHead',
+    parser.add_argument('--save_path', default='ScoreHead_Boss2',
                         help='name for checkpoints')
     
-    parser.add_argument('--log_name', default='ScoreHead',
+    parser.add_argument('--log_name', default='ScoreHead_Boss2',
                         help='optional TensorBoard run name; a timestamp is appended for uniqueness')
     
     parser.add_argument('--target_update_freq', type=int, default=2000,
@@ -41,7 +67,7 @@ def add_arguments(parser):
     parser.add_argument('--eval_freq', type=int, default=100000,
                         help='playing decisions between fixed-seed evaluations')
     
-    parser.add_argument('--eval_episodes', type=int, default=500,
+    parser.add_argument('--eval_episodes', type=int, default=1000,
                         help='number of fixed-seed episodes per evaluation')
     return parser
 

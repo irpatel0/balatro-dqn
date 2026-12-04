@@ -1,7 +1,11 @@
 import argparse
+import random
 import sys
 import time
 from pathlib import Path
+
+import numpy as np
+import torch
 
 from balatro_rl.envs import make_simulated_env, make_live_env
 from balatro_rl.evaluation.demo import play_demo
@@ -28,15 +32,23 @@ def run(args):
     start_time = time.time()
 
     if args.train_dqn:
+        if args.train_seed is not None:
+            random.seed(args.train_seed)
+            np.random.seed(args.train_seed)
+            torch.manual_seed(args.train_seed)
         env = make_simulated_env()
         agent = Agent_DQN(env)
         trainer = DQNTrainer(agent, args)
-        trainer.train()
+        try:
+            trainer.train()
+        finally:
+            trainer.writer.close()
 
     if args.test_dqn:
         env = make_simulated_env()
         agent = Agent_DQN(env)
         trainer = DQNTrainer(agent, args)
+        trainer.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_final.pth")
         evaluate_final(
             agent,
             env,
@@ -49,7 +61,8 @@ def run(args):
         env = make_live_env()
         agent = Agent_DQN(env)
         trainer = DQNTrainer(agent, args)
-        trainer.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_final.pth")
+        # trainer.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_final.pth")
+        trainer.load_checkpoint(Path("outputs/checkpoints/ScoreHead_Boss_best.pth"))
         trainer.writer.close()
         play_demo(agent, env, args.demo_seed)
 

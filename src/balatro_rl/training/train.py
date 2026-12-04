@@ -230,7 +230,7 @@ class DQNTrainer:
             for ante in range(1, 4)
             for blind in ("Small", "Big", "Boss")
         }
-        windows = {blind: deque(maxlen=100) for blind in blind_wins}
+        windows = {blind: deque(maxlen=500) for blind in blind_wins}
         next_eval_step = self.eval_freq
         cached_encoded_state = None
 

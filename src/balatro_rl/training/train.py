@@ -192,9 +192,6 @@ class DQNTrainer:
         if self.steps % 4 == 0:
             self.optimize()
 
-        #update epsilon
-        self.epsilon = max(self.epsilon_end,self.epsilon - (self.epsilon_start - self.epsilon_end) / self.decay_steps)
-
         #update target network w/ policy network
         if self.steps % self.target_update_freq == 0:
             self.target_net.load_state_dict(self.agent.policy_net.state_dict())
@@ -257,12 +254,14 @@ class DQNTrainer:
             #If we were in the playing phase
             if phase == GamePhase.SELECTING_HAND:
                 self.steps += 1
+
                 #update the sliding window of win-rates
                 transition = Transition.from_step(action, terminated, truncated, info)
                 if transition.blind_beaten:
                     blind = (transition.blind_ante, transition.prev.blind_on_deck)
                     if blind in blind_wins:
                         blind_wins[blind] = True
+
                 #get the reward for the step
                 reward = REWARD_FN(transition)
                 if transition.boss_beaten and transition.blind_ante == 3:
@@ -285,6 +284,11 @@ class DQNTrainer:
                     info["game"],
                     episode_done,
                 )
+
+                #update epsilon
+                self.epsilon = max(self.epsilon_end,self.epsilon - (self.epsilon_start - self.epsilon_end) / self.decay_steps)
+
+                #update TDQM
                 progress.update(1)
 
             #if the game ended

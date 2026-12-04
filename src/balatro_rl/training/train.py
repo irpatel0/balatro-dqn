@@ -43,6 +43,7 @@ class DQNTrainer:
         self.total_steps = args.total_steps
         self.buffer_size = args.buffer_size
         self.train_buffer = args.train_buffer
+        self.n_step = args.n_step
         self.epsilon_start = args.epsilon_start
         self.epsilon_end = args.epsilon_end
         self.decay_steps = args.decay_steps
@@ -60,7 +61,7 @@ class DQNTrainer:
         self.target_net.eval()
 
         self.optimizer = optim.Adam(agent.policy_net.parameters(), lr=self.learning_rate)
-        self.replay_buffer = ReplayBuffer(self.buffer_size, self.batch_size)
+        self.replay_buffer = ReplayBuffer(self.buffer_size, self.batch_size, self.n_step, self.gamma)
         self.steps = 0
         self.epsilon = self.epsilon_start
         self.best_eval_win_rate = -1.0
@@ -108,7 +109,7 @@ class DQNTrainer:
         transitions = self.replay_buffer.sample_batch()
 
         #extract the transition vals
-        states, actions, rewards, next_states, dones, next_valid_ids = zip(*transitions)
+        states, actions, rewards, next_states, dones, next_valid_ids, gammas = zip(*transitions)
         state_features = [
             torch.tensor(np.array(values), dtype=torch.float32, device=self.device)
             for values in zip(*states)
@@ -123,6 +124,7 @@ class DQNTrainer:
         has_next_actions = torch.tensor(
             [bool(ids) for ids in next_valid_ids], dtype=torch.float32, device=self.device
         ).unsqueeze(1)
+        gammas = torch.tensor(gammas, dtype=torch.float32, device=self.device).unsqueeze(1)
 
         #get the models estimation of the Q values at the current state
         q_values = self.agent.policy_net(*state_features)
@@ -148,7 +150,7 @@ class DQNTrainer:
             target_q = target_q * has_next_actions
 
         #the loss is a combination of standard TD loss + a penalty for choosing non-clearing hands
-        target = rewards + self.gamma * target_q * (1 - dones)
+        target = rewards + gammas * target_q * (1 - dones)
         td_loss = F.smooth_l1_loss(current_q, target)
 
         ranking_loss = self.clear_ranking_loss(q_values, actions, state_features[-1])
@@ -298,8 +300,9 @@ class DQNTrainer:
                     self.evaluate()
                     next_eval_step = self.steps + self.eval_freq
 
-                #reset game and wins dict
+                #reset game, buffer, and wins dict
                 obs, mask, info = self.env.reset()
+                self.replay_buffer.reset()
                 cached_encoded_state = None
                 blind_wins = dict.fromkeys(windows, False)
 

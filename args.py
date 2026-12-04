@@ -1,20 +1,3 @@
-import argparse
-
-
-def positive_int(value):
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
-    return number
-
-
-def training_seed(value):
-    number = int(value)
-    if not 0 <= number < 2**32:
-        raise argparse.ArgumentTypeError("must be between 0 and 4294967295")
-    return number
-
-
 def add_arguments(parser):
     parser.add_argument('--total_steps', type=int, default=5000000,
                         help='total number of DQN play or discard decisions')
@@ -43,13 +26,13 @@ def add_arguments(parser):
     parser.add_argument('--gamma', type=float, default=0.99,
                         help='discount factor')
 
-    parser.add_argument('--n_step', type=positive_int, default=1,
+    parser.add_argument('--n_step', type=int, default=3,
                         help='number of play or discard decisions in a TD return')
 
     parser.add_argument('--per', action='store_true',
                         help='use proportional prioritized experience replay')
 
-    parser.add_argument('--train_seed', type=training_seed, metavar='SEED',
+    parser.add_argument('--train_seed', type=int,
                         help='seed model initialization, exploration, replay, and training games')
     
     parser.add_argument('--window_size', type=int, default=500,

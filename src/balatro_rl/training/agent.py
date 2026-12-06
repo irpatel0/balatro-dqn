@@ -8,6 +8,7 @@ from jackdaw.env import FactoredAction
 from .DQN import DQN
 from .encoder import ObservationEncoder
 
+#Turns each valid action into a 8-bit int
 VALID_MASKS = [
     sum(1 << i for i in combo)
     for k in range(1, 6)
@@ -22,23 +23,35 @@ class Agent_DQN:
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.policy_net = DQN().to(self.device)
 
-    def get_valid_action_ids(self, obs, game=None):
+    def load_checkpoint(self, path):
+        print("Loading trained model")
+        state_dict = torch.load(path, map_location=self.device)
+        self.policy_net.load_state_dict(state_dict)
+        self.policy_net.eval()
+
+    def get_valid_action_ids(self, obs, game):
         num_masks = len(VALID_MASKS)
+
+        #Return an empty list if we are not in a playing phase
         game_phase_vec = obs.global_context[:6]
         phase_idx = int(np.argmax(game_phase_vec)) if np.any(game_phase_vec == 1) else -1
         if phase_idx != 1:
             return []
 
+        #makes a bit-mask based on the slots with cards
         hand_size = min(len(obs.entities["hand_card"]), 8)
         available_bits = (1 << hand_size) - 1
-        forced_index = None
-        if game is not None:
-            forced_index = next(
-                (index for index, card in enumerate(game.hand)
-                 if card.ability.get("forced_selection")),
-                None,
-            )
+
+        #The cerulean bell boss forces a card to be selected, so get that cards index; otherwise None
+        forced_index = next(
+                        (index for index, card in enumerate(game.hand)
+                        if card.ability.get("forced_selection")),
+                        None)
+
+        #Allow both plays and discards if we have discards, otherwise only plays
         allowed_action_types = [0] if obs.global_context[14] == 0 else [0, 1]
+
+        #Get a full list of all the action IDs that are allowed
         return [
             action_type * num_masks + mask_idx
             for action_type in allowed_action_types
@@ -49,8 +62,7 @@ class Agent_DQN:
 
 
     #Given an action_id, turn it into a FactoredAction for the env
-    @staticmethod
-    def playing_action(action_id):
+    def playing_action(self, action_id):
         action_type, mask_index = divmod(action_id, len(VALID_MASKS))
         card_mask = VALID_MASKS[mask_index]
         return FactoredAction(
@@ -78,6 +90,7 @@ class Agent_DQN:
         if random.random() < epsilon:
             action_id = int(np.random.choice(valid_ids))
 
+        #exploitation, get the action ID with the highest Q-value, and transform that into a playing action
         else:
             if encoded_state is None:
                 encoded_state = self.encoder.encode_observation(obs, game)

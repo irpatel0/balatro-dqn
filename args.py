@@ -42,9 +42,6 @@ def add_arguments(parser):
 
     parser.add_argument('--per_eps', type=float, default=1e-6,
                         help='floor for prioritized experience replay')
-
-    parser.add_argument('--train_seed', type=int,
-                        help='seed model initialization, exploration, replay, and training games')
     
     parser.add_argument('--window_size', type=int, default=500,
                         help='number of episodes in the moving reward average')
@@ -53,15 +50,15 @@ def add_arguments(parser):
                         help='name for checkpoints')
     
     parser.add_argument('--log_name', default='Agent',
-                        help='optional TensorBoard run name; a timestamp is appended for uniqueness')
+                        help='optional TensorBoard run name')
     
     parser.add_argument('--target_update_freq', type=int, default=2000,
                         help='steps between target network updates')
     
     parser.add_argument('--eval_freq', type=int, default=100000,
-                        help='playing decisions between fixed-seed evaluations')
+                        help='playing decisions between evaluations')
     
     parser.add_argument('--eval_episodes', type=int, default=1000,
-                        help='number of fixed-seed episodes per evaluation')
+                        help='number of episodes per evaluation')
     return parser
 

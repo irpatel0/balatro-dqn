@@ -1,11 +1,6 @@
 import argparse
-import random
-import sys
 import time
 from pathlib import Path
-
-import numpy as np
-import torch
 
 from balatro_rl.envs import make_simulated_env, make_live_env
 from balatro_rl.evaluation.demo import play_demo
@@ -17,10 +12,9 @@ from balatro_rl.training.train import DQNTrainer
 def parse():
     parser = argparse.ArgumentParser(description="DS551/CS525 RL Project4")
     parser.add_argument("--train_dqn", action="store_true", help="train DQN")
-    parser.add_argument("--test_dqn", action="store_true", help="evaluate the final model on 10,000 seeds")
+    parser.add_argument("--test_dqn", action="store_true", help="evaluate the best checkpoint on fixed seeds")
     parser.add_argument("--demo_seed", help="play one demonstration episode with this seed")
     parser.add_argument("--final_eval_episodes", type=int, default=10_000)
-    parser.add_argument("--final_eval_output", default="outputs/evaluations/final_10000.csv")
     from args import add_arguments
     return add_arguments(parser).parse_args()
 
@@ -29,10 +23,6 @@ def run(args):
     start_time = time.time()
 
     if args.train_dqn:
-        if args.train_seed is not None:
-            random.seed(args.train_seed)
-            np.random.seed(args.train_seed)
-            torch.manual_seed(args.train_seed)
         env = make_simulated_env()
         agent = Agent_DQN(env)
         trainer = DQNTrainer(agent, args)
@@ -44,25 +34,16 @@ def run(args):
     if args.test_dqn:
         env = make_simulated_env()
         agent = Agent_DQN(env)
-        trainer = DQNTrainer(agent, args)
-        trainer.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_best.pth")
-        evaluate_final(
-            agent,
-            env,
-            episodes=args.final_eval_episodes,
-            output=args.final_eval_output,
-        )
-        trainer.writer.close()
+        agent.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_best.pth")
+        evaluate_final(agent, env, episodes=args.final_eval_episodes)
 
     if args.demo_seed is not None:
         env = make_live_env()
         agent = Agent_DQN(env)
-        trainer = DQNTrainer(agent, args)
-        trainer.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_best.pth")
-        trainer.writer.close()
+        agent.load_checkpoint(Path("outputs/checkpoints") / f"{args.save_path}_best.pth")
         play_demo(agent, env, args.demo_seed)
 
-    print("running time:", time.time() - start_time)
+    print("Running time:", time.time() - start_time)
 
 
 if __name__ == "__main__":

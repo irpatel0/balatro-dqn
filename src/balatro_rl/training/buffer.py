@@ -14,10 +14,12 @@ class BaseReplayBuffer:
 
     def build_transition(self):
         local_reward = 0
-        
+
+        #update the total reward
         for step, transition in enumerate(self.n_step_buffer):
             local_reward += transition[2] * (self.gamma ** step)
 
+        #Get the first state and actions, then the final state, available actions, and terminal flag
         first_state, first_action_id = self.n_step_buffer[0][:2]
         last_state, done, last_valid_action_ids = self.n_step_buffer[-1][3:]
         gamma_n = self.gamma ** len(self.n_step_buffer)

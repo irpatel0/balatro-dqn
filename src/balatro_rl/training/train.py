@@ -1,7 +1,6 @@
 from collections import deque
 from datetime import datetime
 import os
-import random
 
 import numpy as np
 import torch
@@ -90,17 +89,10 @@ class DQNTrainer:
         self.log_dir = os.path.join("outputs", "logs", f"{run_name}_{timestamp}")
         self.writer = SummaryWriter(log_dir=self.log_dir)
 
-        if args.test_dqn or getattr(args, "test_seed_dqn", False):
-            self.load_checkpoint(
-                os.path.join("outputs", "checkpoints", f"{self.save_path}_final.pth")
-            )
-
+    #load a model from checkpoint
     def load_checkpoint(self, path):
-        print("loading trained model")
-        state_dict = torch.load(path, map_location=self.device)
-        self.agent.policy_net.load_state_dict(state_dict)
-        self.target_net.load_state_dict(state_dict)
-        self.agent.policy_net.eval()
+        self.agent.load_checkpoint(path)
+        self.target_net.load_state_dict(self.agent.policy_net.state_dict())
         self.epsilon = 0.0
 
     def save_checkpoint(self, suffix):
@@ -185,6 +177,7 @@ class DQNTrainer:
         #total loss
         loss = td_loss + 0.1 * ranking_loss
 
+        #logging
         if self.steps % 100 == 0:
             self.writer.add_scalar("Training/Clear_Ranking_Loss", ranking_loss.item(), self.steps)
             self.writer.add_scalar("Training/TD_Loss", td_loss.item(), self.steps)
@@ -356,5 +349,7 @@ class DQNTrainer:
                 obs = next_obs
 
         progress.close()
+        if self.steps and self.best_eval_win_rate < 0:
+            self.evaluate()
         #save the final model
         self.save_checkpoint("final")

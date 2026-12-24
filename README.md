@@ -8,7 +8,7 @@ This project trains a deep Q-network (DQN) to play the roguelike game Balatro. T
 
 ## Results
 
-Full report: [Double DQN for Balatro Report (PDF)](docs/report.pdf)
+Full report: [Double DQN for Balatro Report (PDF)](docs/Double_DQN_Agent_for_Balatro.pdf)
 
 The target goal for the agent was a 75% clear rate on the Ante 3 Boss Blind. The one-step Double DQN with prioritized experience replay (PER) cleared the **Ante 3 Boss Blind on 81.84%** of 50,000 test seeds.
 
@@ -18,7 +18,7 @@ Each policy played the same 50,000 simulator seeds with exploitation
 
 | Return | Replay | Selected training step | Ante 3 boss clear rate |
 |---|---|---:|---:|
-| One-step | Uniform (baseline) | 1.5M | 81.81% |
+| One-step | Uniform | 1.5M | 81.81% |
 | One-step | PER | 1.2M | 81.84% |
 | Two-step | Uniform | 1.4M | 77.57% |
 | Two-step | PER | 2.0M | 78.30% |

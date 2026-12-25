@@ -4,6 +4,8 @@ This project trains a deep Q-network (DQN) to play the roguelike game Balatro. T
 
 ## Agent demo
 
+![The agent plays a straight and a high card to clear the first Small Blind with 311 points.](docs/media/agent-demo.gif)
+
 [Watch a full run (MP4, 4:41)](docs/media/PER_Agent_DEMO10_Red_White.mp4)
 
 ## Results
